@@ -57,7 +57,8 @@ We need images **and** matching answer masks. Three sources, best used together:
 ## Phase 2: Prepare the data
 - [x] Cut big images into **512 × 512 tiles** (random crops of LoveDA, zoom 1x-2x) with matching mask tiles
 - [x] Make sure image and mask line up exactly (overlay a few to check)
-- [ ] Split: train / validation / test. Keep our hand-labeled Islamabad tiles mostly in **test**, so we see real-world performance
+- [x] **Islamabad tiles** (`scripts/make_tiles.py`): 512 × 512 image + pseudo-mask tiles. Train = F-7, F-8, G-9_edge, I-8, E-11 (stride 256, **231 tiles**), val = **G-11** held out (no overlap, **16 tiles**), FMC not tiled (test, scored on the full image). Tiles > 60% Ignore skipped (12 in G-9_edge, 2 in E-11; Ignore is ~40% almost everywhere because of the label rings). Pixel shares (train): Other 12, Building 27, Road 12, Forest 7.5, Grass 2.0, Vacant 0.5, Water 0, Ignore 38. Overlay check (`previews/tiles_check.jpg`): labels line up. Seen there: shaded sports field in I-8 = Other (not Grass), bare plots in E-11 mostly Ignore/Other
+- [ ] Split: hand-labeled Islamabad tiles (when we have them) go mostly in **test**, so we see real-world performance
 - [x] Add augmentations: flips, rotations, brightness/contrast changes (helps the model handle different seasons and cameras)
 - [x] Check class balance (roads are thin, so they're rare pixels; we may need a weighted loss)
 
@@ -72,6 +73,9 @@ We need images **and** matching answer masks. Three sources, best used together:
 - [x] Test it straight on Islamabad tiles (FMC): misses most houses + streets, contrast stretch flips to 'everything is building' -> domain shift, needs Islamabad data
 - [x] Round 2: **LoveDA urban + rural + Vacant & Water classes** (2522 train / 1669 val, 25 epochs, ~165s/epoch). Best mIoU **0.493 at epoch 17** (Water 0.62, Building 0.59, Road 0.55, Grass 0.50, Forest 0.38, Vacant 0.30) -> `r2_best.pt`. Overfits after epoch 17, so use ~17-20 epochs + early stopping next time
 - [x] Test Round 2 on FMC: finds more roads than Round 1, some houses; with contrast stretch it finds many more houses and does NOT flip to "all buildings". Still misses many houses, and shadows -> Water. Round 3 needed
+- [x] **FMC baseline (Round 2)** (`scripts/eval_fmc.py`, full 1 km FMC vs Google buildings + OSM roads, results in `outputs/fmc_scores.csv`): plain Building IoU **0.279** / Road **0.183**; stretch Building **0.422** / Road **0.272** (Building precision 0.54, recall 0.67; Road precision 0.62, recall 0.33). Unlabeled pixels count as "not building", so new houses Google missed lower precision (see `outputs/fmc_r2_stretch_errors.png`: many red "extras" in the north are real buildings). Most streets are missed. **Round 3 must beat these**
+- [x] **Training code** (`src/train.py`, `src/datasets.py`): IslamabadTiles + LoveDAData (reads straight from `Train.zip`, no extract), bf16, AdamW + cosine, IoU per class (classes with no val labels left out of mIoU), val before training (epoch 0), early stopping (patience 4), `{tag}_last.pt` every epoch (+ `--resume`), `{tag}_best.pt`, `outputs/{tag}/history.csv` + `curves.png`
+- [x] **Test run** (Islamabad only, from `r2_best.pt`, lr 1e-4, 3 epochs incl. a resume): **~26-30 s/epoch**, peak GPU **2.1 GB** (cap 5 GB). G-11 val mIoU 0.374 (epoch 0) -> **0.570** (epoch 3): Building 0.70 -> 0.79, Road 0.10 -> 0.52, Grass 0 -> 0.63, Forest 0.62 -> 0.85, but **Vacant 0.51 -> 0.23** (only 0.5% of Islamabad pixels, the model forgets it -> mix in LoveDA). Test checkpoints `models/r3_test_*.pt` can be deleted
 - [ ] Round 3: **fine-tune** `r2_best.pt` on Islamabad tiles (Google buildings + OSM roads + pseudo-labels), mixed with some LoveDA, stronger contrast/brightness augmentation, early stopping
 - [ ] Always save/download the best model of each round (Kaggle wipes `/kaggle/working` when a session ends; Round 1 `best.pt` was lost this way)
 
@@ -91,7 +95,7 @@ Why: notebooks got messy (old cells, lost variables after restarts, files wiped)
 **Set up the project:**
 - [ ] Git repo (not created yet) + Python virtual environment `.venv` (done)
 - [x] `requirements.txt` (numpy, pillow, pandas, shapely, scipy, requests, matplotlib, torch, torchvision, segmentation-models-pytorch, albumentations)
-- [ ] Get LoveDA locally (Kaggle CLI: `kaggle datasets download mohammedjaveed/loveda-dataset`, ~9.6 GB), needed for Round 3 mixing
+- [ ] Get LoveDA locally: `Train.zip` downloading from Zenodo into `data/loveda/` (wget, not finished yet), needed for Round 3 mixing (`--loveda N`). Val.zip not needed (val = G-11)
 - [x] `.gitignore` for `data/`, `models/`, `outputs/`, `.venv/`, `*.pt` (big files stay out of git)
 
 **Turn notebook cells into files:**
@@ -109,16 +113,17 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
     pseudo.py      ✅ pseudo-labels: confidence + TTA + green/grass rules
     model.py       ✅ build/load U-Net, loss (CE + Dice), class weights
     predict.py     ✅ predict_big (sliding window), stretch
-    viz.py         ✅ result picture, mask previews   ⏳ learning curves
-    datasets.py    ✅ transforms   ⏳ LoveDAData, Islamabad tiles, SegDataset
-    train.py       ⏳ training loop, IoU, early stopping, checkpoints
+    viz.py         ✅ result picture, mask previews, tile overlays, FMC error maps, learning curves
+    datasets.py    ✅ transforms, IslamabadTiles, LoveDAData (from zip; untested until the download finishes)
+    train.py       ✅ training loop, IoU, early stopping, checkpoints, resume
   scripts/
     make_islamabad_data.py  ✅ Step 1 (images, buildings, roads, masks; skips what exists)
     test_fmc.py             ✅ run a model on FMC, compare with Kaggle numbers
     make_pseudo_labels.py   ✅ Step 4
-    make_tiles.py           ⏳ Step 5
+    make_tiles.py           ✅ Step 5
+    eval_fmc.py             ✅ Building/Road IoU on FMC vs Google/OSM -> outputs/fmc_scores.csv
 ```
-- [x] Each step from the notebooks moves into the matching file, tested one at a time. `scripts/test_fmc.py` with `r2_best.pt` gives **exactly** the Kaggle FMC numbers (plain + stretch, 0.0 points difference), peak GPU 0.57 GB. Training code (`train.py`, datasets) still to move in Step 6
+- [x] Each step from the notebooks moves into the matching file, tested one at a time. `scripts/test_fmc.py` with `r2_best.pt` gives **exactly** the Kaggle FMC numbers (plain + stretch, 0.0 points difference), peak GPU 0.57 GB. Training code (`train.py`, datasets) moved and tested too (see Phase 4 test run)
 
 ## Phase 5: Check the results
 - [ ] IoU per class on the Islamabad test tiles
@@ -171,7 +176,7 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
   1. ~~Download `r2_best.pt` + the `islamabad_dataset` output from Kaggle~~ ✅ (dataset rebuilt locally)
   2. ~~Phase 4B: set up the VS Code project, move the notebook code into files, check with `scripts/test_fmc.py`~~ ✅
   3. ~~Pseudo-label the unknown pixels with `r2_best.pt` (confident only, rest = ignore)~~ ✅
-  4. Cut Islamabad 512 tiles; keep FMC as the final test, train on the other sectors (split train/val **by area**, e.g. one area held out for val) ← **next**
-  5. Round 3: fine-tune `r2_best.pt` on Islamabad tiles (+ some LoveDA mixed in, stronger contrast augmentation, early stopping), within the 5 GB GPU cap
+  4. ~~Cut Islamabad 512 tiles (val = G-11, test = FMC), FMC baseline, training code + test run~~ ✅ (FMC to beat: Building 0.42 / Road 0.27 with stretch)
+  5. Round 3 ← **next** (after LoveDA `Train.zip` finishes): fine-tune `r2_best.pt` on Islamabad tiles (+ some LoveDA mixed in, stronger contrast augmentation, early stopping), within the 5 GB GPU cap
   6. Test on FMC again, compare with Round 1/2
   7. Only if still weak: add **OpenEarthMap** (5000 images, 44 countries, 0.25-0.5 m, 9.1 GB on Zenodo) and retrain

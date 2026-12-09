@@ -10,6 +10,8 @@ ISB_IMAGES = ISB / "images"          # {area}.png + {area}.json (georef info)
 ISB_MASKS = ISB / "masks"            # {area}_base.png
 ISB_FOOTPRINTS = ISB / "footprints"  # google_buildings.csv, osm_roads.json
 ISB_PREVIEWS = ISB / "previews"      # overlays for checking by eye
+ISB_TILES = ISB / "tiles"            # {train,val}/{images,masks}/{area}_{y}_{x}.png
+LOVEDA = DATA / "loveda"             # Train.zip (read straight from the zip, not extracted)
 TILE_CACHE = DATA / "cache" / "esri" # downloaded Esri tiles, reused on re-runs
 MODELS = ROOT / "models"
 
@@ -27,6 +29,7 @@ AREAS = {
     "FMC":      (33.68956, 72.81538),   # final test area, never trained on
 }
 TEST_AREAS = ["FMC"]      # kept out of pseudo-labeling and training
+VAL_AREAS = ["G-11"]      # held out from training, used for validation / early stopping
 AREA_SIZE_M = 1000
 ZOOM = 18                 # Esri zoom 18 = ~0.5 m/px in Islamabad
 
@@ -71,6 +74,18 @@ GREEN_EXG = 0.12                      # greenness (3*g - 1 on chromaticity, 7x7 
 GREEN_MIN_BRIGHT = 40                 # darker pixels (shadows): color is unreliable, rule not applied
 GRASS_MAX_TEXTURE = 6.0               # green + smoother than this (7x7 std of brightness) = Grass
 GRASS_MIN_BLOB_PX = 200               # Grass patches smaller than this -> ignore (~50 m2)
+
+# ---- Tiles (Step 5) ------------------------------------------------------
+TILE_SIZE = 512
+TILE_STRIDE_TRAIN = 256   # train tiles overlap by half (more variety from 5 areas)
+TILE_STRIDE_VAL = 512     # val tiles don't overlap (each pixel scored once)
+TILE_MAX_IGNORE = 0.6     # skip tiles where more than this share is Ignore (measured: drops ~5%)
+
+# ---- Training (Step 6) ---------------------------------------------------
+EPOCHS = 20               # Round 2 peaked at epoch 17
+LR = 1e-4                 # lower than Round 2 (3e-4): we fine-tune, not start over
+WEIGHT_DECAY = 1e-4
+EARLY_STOP_PATIENCE = 4   # stop if val mIoU hasn't improved for this many epochs
 
 # ---- Resource limits (shared machine)----------------------------------
 NICE_LEVEL = 10           # run at low CPU priority

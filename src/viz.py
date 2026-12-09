@@ -57,3 +57,65 @@ def save_result(img, pred, conf, title, out_path):
     plt.tight_layout()
     fig.savefig(out_path, dpi=100)
     plt.close(fig)
+
+
+def save_tile_overlays(tiles, out_path, alpha=0.45):
+    """Check that tiles line up: each row = image | mask on top of image (Ignore left clear)."""
+    import numpy as np
+    fig, ax = plt.subplots(len(tiles), 2, figsize=(10, 5 * len(tiles)))
+    for row, (name, img, mask) in zip(np.atleast_2d(ax), tiles):
+        over = img.astype(np.float32)
+        lab = mask < NUM_CLASSES
+        over[lab] = (1 - alpha) * over[lab] + alpha * colorize(mask)[lab]
+        row[0].imshow(img); row[0].set_title(name)
+        row[1].imshow(over.astype(np.uint8), interpolation="nearest")
+        row[1].set_title(f"labels on top ({(mask == 255).mean() * 100:.0f}% ignore, clear)")
+        for a in row:
+            a.axis("off")
+    handles = [Patch(color=c, label=n) for c, n in zip(CLASS_COLORS, CLASS_NAMES)]
+    fig.legend(handles=handles, loc="lower center", ncol=NUM_CLASSES, fontsize=10)
+    plt.tight_layout(rect=(0, 0.02, 1, 1))
+    fig.savefig(out_path, dpi=80)
+    plt.close(fig)
+
+
+def save_error_map(img, gt, pred, classes, title, out_path):
+    """Satellite | per-class errors: green = hit, red = predicted but not labeled, blue = missed."""
+    import numpy as np
+    fig, ax = plt.subplots(1, len(classes) + 1, figsize=(7 * (len(classes) + 1), 7.5))
+    ax[0].imshow(img); ax[0].set_title(f"{title}: satellite")
+    for a, c in zip(ax[1:], classes):
+        g, p = gt == c, pred == c
+        over = (img * 0.5).astype(np.uint8)
+        over[g & p] = (40, 200, 40)
+        over[~g & p] = (230, 40, 40)
+        over[g & ~p] = (60, 110, 255)
+        a.imshow(over, interpolation="nearest")
+        a.set_title(f"{CLASS_NAMES[c]}: green hit | red extra | blue missed")
+    for a in ax:
+        a.axis("off")
+    plt.tight_layout()
+    fig.savefig(out_path, dpi=90)
+    plt.close(fig)
+
+
+def save_learning_curves(history, out_path):
+    """Loss (train vs val) and val IoU per class over the epochs."""
+    import numpy as np
+    ep = [h["epoch"] for h in history]
+    fig, ax = plt.subplots(1, 2, figsize=(14, 4.5))
+    tr = [(h["epoch"], h["train_loss"]) for h in history if h["train_loss"] is not None]
+    if tr:
+        ax[0].plot(*zip(*tr), "o-", label="train loss")
+    ax[0].plot(ep, [h["val_loss"] for h in history], "o-", label="val loss")
+    ax[0].set_title("Loss (lower is better)"); ax[0].set_xlabel("epoch"); ax[0].legend()
+    for name, color in zip(CLASS_NAMES, CLASS_COLORS):
+        vals = [h[name] for h in history]
+        if not all(np.isnan(vals)):
+            ax[1].plot(ep, vals, "o-", color=color, label=name)
+    ax[1].plot(ep, [h["miou"] for h in history], "k--", lw=2, label="mIoU")
+    ax[1].set_title("Val IoU (higher is better; epoch 0 = before training)")
+    ax[1].set_xlabel("epoch"); ax[1].set_ylim(0, 1); ax[1].legend(fontsize=8, ncol=2)
+    plt.tight_layout()
+    fig.savefig(out_path, dpi=90)
+    plt.close(fig)
