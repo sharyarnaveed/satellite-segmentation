@@ -112,6 +112,41 @@ def add_road_types(feats, osm, mpp):
     return feats
 
 
+def drop_unmapped_spurs(feats, osm, mpp, W, H):
+    """Remove short dead-end road lines that match no OSM road and end off any OSM road, where OSM
+    has roads nearby (bulges in leafy sectors). Gap bridges left hanging free at both ends go too. Returns feats."""
+    if not osm:
+        return feats
+    osm_tree = shapely.STRtree([g for g, _ in osm])
+    edge = config.ROAD_EDGE_M / mpp
+
+    def free_ends(g, others):
+        return [pt for pt in (g.coords[0], g.coords[-1])
+                if not any(o.distance(Point(pt)) < 1 for o in others)]
+
+    for _ in range(2):
+        roads = [(g, p) for g, p in feats if p["class"] == "Road"]
+        tree = shapely.STRtree([g for g, _ in roads])
+        drop = set()
+        for k, (g, p) in enumerate(roads):
+            near = [roads[j][0] for j in tree.query(g, predicate="dwithin", distance=1) if j != k]
+            free = free_ends(g, near)
+            if p["gap_bridge"]:
+                if len(free) == 2:
+                    drop.add(id(g))
+                continue
+            if (len(free) == 1 and p["type_from"] != "osm" and p["length_m"] < config.ROAD_UNMAPPED_SPUR_M
+                    and min(free[0][0], free[0][1], W - free[0][0], H - free[0][1]) > edge
+                    and len(osm_tree.query(g, predicate="dwithin", distance=config.ROAD_OSM_NEARBY_M / mpp))
+                    and not len(osm_tree.query(Point(free[0]), predicate="dwithin",
+                                               distance=config.ROAD_SPUR_TIP_M / mpp))):
+                drop.add(id(g))
+        if not drop:
+            break
+        feats[:] = [(g, p) for g, p in feats if id(g) not in drop]
+    return feats
+
+
 # ---- Building use ---------------------------------------------------------------
 def osm_use(tags):
     """Building use from OSM tags (None if the tags say nothing about use)."""

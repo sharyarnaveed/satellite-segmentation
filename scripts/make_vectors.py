@@ -25,7 +25,8 @@ import numpy as np  # noqa: E402
 import shapely  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from src.attributes import add_building_use, add_road_types, load_osm_places, load_osm_roads  # noqa: E402
+from src.attributes import (add_building_use, add_road_types, drop_unmapped_spurs,  # noqa: E402
+                            load_osm_places, load_osm_roads)
 from src.classes import CLASS_NAMES  # noqa: E402
 from src.vectorize import AREA_CLASSES, to_pixels, vectorize, write_geojson  # noqa: E402
 from src.viz import save_vector_check  # noqa: E402
@@ -55,6 +56,9 @@ def main():
     feats = vectorize(mask, info)
     osm = load_osm_roads(args.area, info, mask.shape[1], mask.shape[0])
     add_road_types(feats, osm, info["m_per_px"])
+    n_road = sum(p["class"] == "Road" for _, p in feats)
+    drop_unmapped_spurs(feats, osm, info["m_per_px"], mask.shape[1], mask.shape[0])
+    n_drop = n_road - sum(p["class"] == "Road" for _, p in feats)
     add_building_use(feats, load_osm_places(args.area, info, mask.shape[1], mask.shape[0]), info["m_per_px"])
     gj = out_dir / f"{args.tag}_site.geojson"
     write_geojson(feats, info, gj)
@@ -63,6 +67,7 @@ def main():
     n = Counter(p["class"] for _, p in feats)
     roads = [p for _, p in feats if p["class"] == "Road"]
     print("  " + ", ".join(f"{k} {v}" for k, v in n.items()))
+    print(f"  dropped {n_drop} short dead-end road lines with no OSM match (OSM-mapped area)")
     print(f"  roads: {sum(p['length_m'] for p in roads) / 1000:.2f} km of centre line, "
           f"{sum(p['gap_bridge'] for p in roads)} gap bridges, widths (m) "
           f"p10/median/p90 = {np.percentile([p['width_m'] for p in roads], [10, 50, 90]).round(1).tolist()}")

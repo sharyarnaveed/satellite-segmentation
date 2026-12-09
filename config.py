@@ -139,6 +139,14 @@ ROAD_MAIN_MIN_M = 14      # this wide or wider = main
 ROAD_MAIN_MIN_LEN_M = 50  # ... and at least this long and 3x longer than wide (shorter wide pieces are
                           # side-street stubs measured at a junction, FMC: 11 of them, all < 55 m)
 ROAD_FOOTPATH_MAX_M = 3   # narrower = footpath
+# Leafy sectors (F-7): bulges in the road edge (tree gaps, driveways) leave short dead-end branches.
+# From the mask alone they look like broken pieces of tree-covered streets (every geometric rule tried
+# cut as much real road as junk), so OSM decides: where OSM has roads nearby, a short dead end that
+# matches no OSM road is dropped. Areas without OSM roads keep everything.
+ROAD_UNMAPPED_SPUR_M = 30 # dead ends shorter than this, with no OSM match, are dropped ...
+ROAD_OSM_NEARBY_M = 50    # ... if an OSM road is within this (the area is mapped)
+ROAD_SPUR_TIP_M = 8       # ... and its free end is farther than this from any OSM road (cross-street stubs end on one)
+ROAD_EDGE_M = 3           # ... and the free end is not within this of the image edge (road goes on outside)
 
 # ---- Building use (Phase 7, src/attributes.py) ---------------------------
 # From OSM tags; "*" = any value. When one building gets several uses, the most common
@@ -178,6 +186,30 @@ USE_POINT_PER_M2 = 1000   # when points are the only evidence: need 1 point per 
 # big building right next to a main road = Commercial (plazas along the boulevards)
 USE_RULE_COMMERCIAL_M2 = 600
 USE_RULE_MAIN_ROAD_M = 25 # building edge within this of a main road centre line
+
+# ---- Site map (Phase 6.3, src/render.py) -----------------------------------
+# Built from the written description of the FMC reference map; colours are placeholders until we
+# have the reference image to match.
+MAP_PLACE_NAMES = {"FMC": "Faisal Margalla City, Islamabad", "F-7": "Sector F-7, Islamabad",
+                   "F-8": "Sector F-8, Islamabad", "G-11": "Sector G-11, Islamabad",
+                   "E-11": "Sector E-11, Islamabad", "I-8": "Sector I-8, Islamabad",
+                   "G-9_edge": "Sector G-9, Islamabad"}
+MAP_AOI_M = 400           # dashed orange area-of-interest box around the site (side length)
+MAP_DPI = 300             # PNG resolution (A4 landscape)
+MAP_BACKGROUND = "#f5f3ee"
+MAP_LANDCOVER = {"Forest": "#c5ddb5", "Grass": "#dcedc8", "Water": "#a8d1ee"}   # drawn faintly
+MAP_USE_COLORS = {"Residential": "#f6d7a7", "Commercial": "#7fa7d9", "Religious": "#8fd19e",
+                  "Educational": "#c9a6e0", "Institutional": "#e7a98f", "Under construction": "#d0cdc7",
+                  "Vacant plot": "#efe8d6"}
+MAP_BUILDING_EDGE = "#6b5a48"
+MAP_ROADS = {   # colour, line width (pt), dash; main roads are a double line (red edges, light centre)
+    "main": {"color": "#d62828", "width": 4.2, "inner": 2.2, "label": "Main road"},
+    "service": {"color": "#f08c00", "width": 2.2, "label": "Service road"},
+    "street": {"color": "#1d2f6f", "width": 1.3, "label": "Street"},
+    "footpath": {"color": "#8a8a8a", "width": 0.9, "dash": (3, 2), "label": "Footpath"},
+}
+MAP_LABEL_MIN_M = 40      # don't label road pieces shorter than this
+MAP_LABEL_SPACING_M = 250 # repeat a street name at most this often
 
 # ---- Resource limits (shared machine)----------------------------------
 NICE_LEVEL = 10           # run at low CPU priority
