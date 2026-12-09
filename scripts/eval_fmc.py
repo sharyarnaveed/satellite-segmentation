@@ -26,19 +26,11 @@ from PIL import Image  # noqa: E402
 
 from src.classes import CLASS_NAMES  # noqa: E402
 from src.model import load_model  # noqa: E402
-from src.predict import predict_big, stretch  # noqa: E402
+from src.predict import binary_scores, predict_big, stretch  # noqa: E402
 from src.resources import get_device  # noqa: E402
 from src.viz import save_error_map  # noqa: E402
 
 SCORED = [1, 2]   # Building, Road
-
-
-def binary_scores(gt, pred, c):
-    g, p = gt == c, pred == c
-    tp = (g & p).sum()
-    return {"iou": tp / max((g | p).sum(), 1),
-            "precision": tp / max(p.sum(), 1),
-            "recall": tp / max(g.sum(), 1)}
 
 
 def main():

@@ -21,6 +21,7 @@ apply_cpu_limits()
 
 import argparse  # noqa: E402
 import csv  # noqa: E402
+import json  # noqa: E402
 import time  # noqa: E402
 
 import numpy as np  # noqa: E402
@@ -28,7 +29,7 @@ import torch  # noqa: E402
 from torch.utils.data import ConcatDataset, DataLoader, Subset  # noqa: E402
 
 from src.classes import CLASS_NAMES, IGNORE, NUM_CLASSES  # noqa: E402
-from src.datasets import IslamabadTiles, LoveDAData, train_tf, val_tf  # noqa: E402
+from src.datasets import TRAIN_TF, IslamabadTiles, LoveDAData, val_tf  # noqa: E402
 from src.model import build_model, make_loss  # noqa: E402
 from src.resources import get_device  # noqa: E402
 from src.viz import save_learning_curves  # noqa: E402
@@ -111,6 +112,8 @@ def main():
     ap.add_argument("--lr", type=float, default=config.LR)
     ap.add_argument("--patience", type=int, default=config.EARLY_STOP_PATIENCE)
     ap.add_argument("--loveda", type=int, default=0, help="LoveDA images mixed in per epoch")
+    ap.add_argument("--aug", choices=list(TRAIN_TF), default="strong",
+                    help="training augmentation: r2 (Round 2) or strong (Round 3)")
     ap.add_argument("--resume", action="store_true", help="continue from models/{tag}_last.pt")
     args = ap.parse_args()
 
@@ -119,17 +122,18 @@ def main():
     rng = np.random.default_rng(0)
     out_dir = config.ROOT / "outputs" / args.tag
     out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "args.json").write_text(json.dumps(vars(args), indent=2))
     config.MODELS.mkdir(exist_ok=True)
     last_path, best_path = config.MODELS / f"{args.tag}_last.pt", config.MODELS / f"{args.tag}_best.pt"
 
     # Data
-    isb_train = IslamabadTiles("train", train_tf)
+    isb_train = IslamabadTiles("train", TRAIN_TF[args.aug])
     val_loader = DataLoader(IslamabadTiles("val", val_tf), batch_size=config.BATCH_SIZE,
                             shuffle=False, num_workers=config.NUM_WORKERS)
-    loveda = LoveDAData(train_tf) if args.loveda > 0 else None
+    loveda = LoveDAData(TRAIN_TF[args.aug]) if args.loveda > 0 else None
     print(f"train: {len(isb_train)} Islamabad tiles"
           + (f" + {args.loveda} of {len(loveda)} LoveDA / epoch" if loveda else "")
-          + f" | val: {len(val_loader.dataset)} tiles ({', '.join(config.VAL_AREAS)})")
+          + f" | val: {len(val_loader.dataset)} tiles ({', '.join(config.VAL_AREAS)}) | aug {args.aug}")
 
     # Model, optimizer, schedule
     model = build_model(pretrained=args.init == "imagenet")

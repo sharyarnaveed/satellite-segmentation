@@ -46,7 +46,9 @@ src/
   labels.py        Google buildings, OSM roads, base masks
   pseudo.py        pseudo-labels (model + green/grass rule)
   model.py         U-Net, loss, load checkpoints
-  predict.py       predict big images (sliding window), contrast stretch
+  predict.py       predict big images (sliding window), contrast stretch, scores
+  postprocess.py   clean predicted masks (specks, holes, streets in empty plots)
+  vectorize.py     masks -> polygons (square buildings) + road centre lines -> GeoJSON
   datasets.py      transforms, Islamabad tiles, LoveDA (from zip)
   train.py         training loop, IoU, early stopping, checkpoints
   resources.py     CPU / GPU limits
@@ -57,6 +59,8 @@ scripts/
   make_pseudo_labels.py    fill unknown pixels
   make_tiles.py            cut 512 x 512 tiles (train / val = G-11)
   eval_fmc.py              Building + Road IoU on FMC vs Google/OSM
+  predict_area.py          predict + clean one area
+  make_vectors.py          cleaned mask -> GeoJSON + check picture
   test_fmc.py              run a model on FMC and save the result
 TASKS.md           full checklist and progress
 ```
@@ -75,6 +79,8 @@ python3 -m venv .venv
 .venv/bin/python scripts/make_tiles.py            # 3. 512 x 512 tiles
 .venv/bin/python src/train.py --tag r3            # 4. fine-tune (add --loveda 200 to mix in LoveDA)
 .venv/bin/python scripts/eval_fmc.py --model models/r3_best.pt --tag r3   # 5. score on FMC
+.venv/bin/python scripts/predict_area.py --area FMC      # 6. predict + clean
+.venv/bin/python scripts/make_vectors.py --area FMC      # 7. GeoJSON (outputs/FMC/r3_site.geojson)
 ```
 
 LoveDA (for training): download `Train.zip` and `Val.zip` from [Zenodo](https://zenodo.org/records/5706578) into `data/loveda/`.
@@ -82,8 +88,9 @@ LoveDA (for training): download `Train.zip` and `Val.zip` from [Zenodo](https://
 ## Status
 
 - Done: Round 1 + 2 on LoveDA, Islamabad dataset, project moved from Kaggle, pseudo-labels, tiles, training code.
-- Round 2 on FMC (stretch): Building IoU 0.42, Road IoU 0.27. Round 3 must beat this.
-- Next: Round 3 (fine-tune on Islamabad + some LoveDA), compare with Round 2 on FMC.
+- Round 3 (fine-tuned on Islamabad + LoveDA) on FMC: Building IoU 0.45, Road IoU 0.38 (Round 2: 0.42 / 0.27).
+- Masks -> GeoJSON works: square buildings, road centre lines with widths.
+- Next: site map render, then road types / building use / street names.
 - Later: masks -> map pipeline, `make_site_map(lat, lon)`, desktop app.
 
 See [TASKS.md](TASKS.md) for details.

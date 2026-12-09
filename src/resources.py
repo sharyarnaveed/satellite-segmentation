@@ -25,7 +25,11 @@ def get_device(mem_limit_gb=config.GPU_MEM_LIMIT_GB, min_free_gb=config.GPU_MIN_
         print("GPU not available, using CPU")
         return torch.device("cpu")
 
-    free, total = (v / 1e9 for v in torch.cuda.mem_get_info())
+    try:
+        free, total = (v / 1e9 for v in torch.cuda.mem_get_info())
+    except RuntimeError as e:   # e.g. the shared machine is out of memory: CUDA can't even start
+        raise RuntimeError("GPU can't start (the machine is out of memory, others are busy). "
+                           f"Try later. CUDA said: {str(e).splitlines()[0]}") from None
     if free < min_free_gb:
         raise RuntimeError(f"Only {free:.1f} GB free on the machine (need {min_free_gb} GB). "
                            "Others are busy; try later or lower GPU_MEM_LIMIT_GB in config.py.")

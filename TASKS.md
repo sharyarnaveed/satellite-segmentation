@@ -2,11 +2,11 @@
 
 **Goal:** train a model that looks at a high-detail satellite image of Islamabad (F-7, Faisal Margalla City, etc.) and marks every pixel as **Building, Road, Forest, Grass, Vacant, Water, or Other** (7 classes). Then we turn those marks into clean polygons and lines and draw the QGIS-style site map + GeoJSON, like we already do.
 
-**Big change from before:** the old notebook (EuroSAT V2) gives **one label per 640 m square**. That's way too coarse for houses. Now we want **one label per pixel** on ~0.5 m imagery. That kind of model is called **semantic segmentation** (U-Net style). Our hand-tuned color rules from V2–V4 get replaced by the trained model, and the rest of the pipeline (Step 3 + Step 4) stays.
+**Big change from before:** the old notebook (EuroSAT V2) gives **one label per 640 m square**. That's way too coarse for houses. Now we want **one label per pixel** on ~0.5 m imagery. That kind of model is called **semantic segmentation** (U-Net style). Our hand-tuned color rules from V2–V4 get replaced by the trained model. The old vector + map code (Step 3 + Step 4) was lost with the old notebook, so it is being rebuilt in Phase 6.
 
 ```
 Satellite image -> [trained model] -> pixel masks -> polygons/lines -> site map + GeoJSON
-                   (replaces our HSV rules)        (already built)    (already built)
+                   (replaces our HSV rules)        (Phase 6, done)    (Phase 6, to do)
 ```
 
 ---
@@ -34,8 +34,8 @@ One function: `make_site_map(lat, lon)` -> a QGIS-style map PNG/PDF + GeoJSON, l
 - [x] New Kaggle notebook `house_segmentation`. In the right panel: Accelerator -> **GPU T4 x2** (or P100), **Internet -> On** (needs a phone-verified account)
 - [x] Install `segmentation-models-pytorch`, `torchgeo`, `rasterio`, `geopandas`, `shapely`, `albumentations`
 - [x] Save files to `/kaggle/working/` (only this folder is kept, about 20 GB). Everything else is lost when the session ends
-- [ ] Use **Save Version -> Save & Run All** for long training runs, so it runs in the background and keeps the outputs
-- [ ] Turn processed tiles and trained models into a **Kaggle Dataset**, then attach them with **Add Data** next time instead of rebuilding
+- [x] ~~Use **Save Version -> Save & Run All** for long training runs~~ not needed: training moved to the DGX (Phase 4B), long runs go in `tmux`
+- [x] ~~Turn processed tiles and trained models into a **Kaggle Dataset**~~ not needed: everything is local now
 - [x] Keep in mind: about 30 GPU hours a week and 12 hours max per session, so save checkpoints every few epochs
 - [x] Decide final classes: `0 Other, 1 Building, 2 Road, 3 Forest, 4 Grass, 5 Vacant, 6 Water` (started with 5, added Vacant + Water in Round 2)
 
@@ -76,8 +76,10 @@ We need images **and** matching answer masks. Three sources, best used together:
 - [x] **FMC baseline (Round 2)** (`scripts/eval_fmc.py`, full 1 km FMC vs Google buildings + OSM roads, results in `outputs/fmc_scores.csv`): plain Building IoU **0.279** / Road **0.183**; stretch Building **0.422** / Road **0.272** (Building precision 0.54, recall 0.67; Road precision 0.62, recall 0.33). Unlabeled pixels count as "not building", so new houses Google missed lower precision (see `outputs/fmc_r2_stretch_errors.png`: many red "extras" in the north are real buildings). Most streets are missed. **Round 3 must beat these**
 - [x] **Training code** (`src/train.py`, `src/datasets.py`): IslamabadTiles + LoveDAData (reads straight from `Train.zip`, no extract), bf16, AdamW + cosine, IoU per class (classes with no val labels left out of mIoU), val before training (epoch 0), early stopping (patience 4), `{tag}_last.pt` every epoch (+ `--resume`), `{tag}_best.pt`, `outputs/{tag}/history.csv` + `curves.png`
 - [x] **Test run** (Islamabad only, from `r2_best.pt`, lr 1e-4, 3 epochs incl. a resume): **~26-30 s/epoch**, peak GPU **2.1 GB** (cap 5 GB). G-11 val mIoU 0.374 (epoch 0) -> **0.570** (epoch 3): Building 0.70 -> 0.79, Road 0.10 -> 0.52, Grass 0 -> 0.63, Forest 0.62 -> 0.85, but **Vacant 0.51 -> 0.23** (only 0.5% of Islamabad pixels, the model forgets it -> mix in LoveDA). Test checkpoints `models/r3_test_*.pt` can be deleted
-- [ ] Round 3: **fine-tune** `r2_best.pt` on Islamabad tiles (Google buildings + OSM roads + pseudo-labels), mixed with some LoveDA, stronger contrast/brightness augmentation, early stopping
-- [ ] Always save/download the best model of each round (Kaggle wipes `/kaggle/working` when a session ends; Round 1 `best.pt` was lost this way)
+- [x] Round 3: **fine-tune** `r2_best.pt` on Islamabad tiles + 200 random LoveDA images / epoch, `--aug strong` (stronger color jitter, gamma, test-time stretch on 30% of tiles), lr 1e-4, early stopping. Run in `tmux` from the user's terminal (jobs started from the Claude session got paused/killed from outside). **~48 s/epoch, peak GPU 2.1 GB**. Early stop at epoch 15, best G-11 mIoU **0.620 at epoch 11** (start 0.374): Building 0.81, Road 0.54, Forest 0.81, Grass 0.64, Vacant 0.53 -> `models/r3_best.pt`. Train + val loss still falling (no overfitting); Building/Road/Forest flat after epoch ~3 (limited by label quality); mIoU swings mostly from Vacant (0.6% of G-11 pixels, noisy)
+- [x] **Round 3 on FMC** (`outputs/fmc_scores.csv`): **plain Building IoU 0.447 / Road 0.379** (R2 best: 0.422 / 0.272 with stretch) -> Road +39%, Building +6%, and no contrast stretch needed anymore. Building recall 0.30 -> 0.76. With stretch R3 gets worse on Buildings (0.332, precision 0.35: big false blobs on bare ground/scrub) but Road 0.406 -> **use R3 on plain images**. Remaining errors: main-road OSM labels offset from the real lanes, faint unpaved streets in empty plots missed, building edges too wide
+- [ ] Ideas for Round 4: pick best epoch by val loss / smoothed mIoU (Vacant noise), better road labels (widths from the image, not fixed by OSM type), hand-labeled test tiles
+- [x] Always save the best model of each round: `models/r2_best.pt`, `models/r3_best.pt` kept locally (Round 1 `best.pt` was lost on Kaggle)
 
 ## Phase 4B: Move from Kaggle to VS Code
 Why: notebooks got messy (old cells, lost variables after restarts, files wiped). A proper project with Python files is easier to rerun, debug, and later turn into the desktop app.
@@ -89,22 +91,22 @@ Why: notebooks got messy (old cells, lost variables after restarts, files wiped)
 
 **Decide where training runs (VS Code is just the editor):**
 - [x] **Option A chosen:** DGX Spark (NVIDIA GB10, ~130 GB memory shared with the whole machine, CUDA 13, aarch64). PyTorch 2.14.1+cu130
-- [ ] ~~Option B: Kaggle/Colab~~ not needed
+- [x] ~~Option B: Kaggle/Colab~~ not needed
 - [x] **Resource limits (shared machine)**, all in `config.py`, applied by `src/resources.py`: GPU memory cap **5 GB** (tested: blocks above), won't start with < 8 GB free, CPU `nice 10` + 4 threads, batch 4, 2 data workers, mixed precision. A 10 GB GPU test got killed by something outside our session, so stay small
 
 **Set up the project:**
-- [ ] Git repo (not created yet) + Python virtual environment `.venv` (done)
-- [x] `requirements.txt` (numpy, pillow, pandas, shapely, scipy, requests, matplotlib, torch, torchvision, segmentation-models-pytorch, albumentations)
-- [ ] Get LoveDA locally: `Train.zip` downloading from Zenodo into `data/loveda/` (wget, not finished yet), needed for Round 3 mixing (`--loveda N`). Val.zip not needed (val = G-11)
+- [x] Git repo (github.com/sharyarnaveed/satellite-segmentation) + Python virtual environment `.venv`
+- [x] `requirements.txt` (numpy, pillow, pandas, shapely, scipy, requests, matplotlib, torch, torchvision, segmentation-models-pytorch, albumentations, scikit-image)
+- [x] Get LoveDA locally: `Train.zip` (4.0 GB) + `Val.zip` (2.4 GB) from Zenodo in `data/loveda/`, every file CRC-checked OK. `LoveDAData` reads 2,522 urban + rural images straight from the zip (no extract). First Train.zip was corrupted by two wget runs writing the same file: only ever run one download per file
 - [x] `.gitignore` for `data/`, `models/`, `outputs/`, `.venv/`, `*.pt` (big files stay out of git)
 
 **Turn notebook cells into files:**
 ```
 house_segmentation/                    (✅ = exists and tested, ⏳ = still to do)
   config.py        ✅ paths, areas, label/pseudo settings, resource limits
-  data/            ✅ islamabad/ (images, masks, footprints, previews), cache/esri/   ⏳ LoveDA
-  models/          ✅ r2_best.pt   ⏳ r3_best.pt
-  outputs/         ✅ result pictures (fmc_r2_plain.png, fmc_r2_stretch.png)
+  data/            ✅ islamabad/ (images, masks, footprints, previews, tiles), cache/esri/, loveda/ (Train.zip, Val.zip)
+  models/          ✅ r2_best.pt, r3_best.pt
+  outputs/         ✅ fmc_scores.csv, FMC error maps, r3/ (training curves), FMC/ (masks, GeoJSON, check pictures)
   src/
     classes.py     ✅ LOVEDA_TO_OURS, CLASS_NAMES, CLASS_COLORS, LoveDA class shares
     resources.py   ✅ CPU/GPU limits (nice, threads, 5 GB GPU cap)
@@ -112,9 +114,11 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
     labels.py      ✅ Google buildings (streamed), OSM roads (Overpass), base masks
     pseudo.py      ✅ pseudo-labels: confidence + TTA + green/grass rules
     model.py       ✅ build/load U-Net, loss (CE + Dice), class weights
-    predict.py     ✅ predict_big (sliding window), stretch
-    viz.py         ✅ result picture, mask previews, tile overlays, FMC error maps, learning curves
-    datasets.py    ✅ transforms, IslamabadTiles, LoveDAData (from zip; untested until the download finishes)
+    predict.py     ✅ predict_big (sliding window), stretch, binary_scores
+    postprocess.py ✅ clean masks: small blobs, building holes, streets in empty plots
+    vectorize.py   ✅ polygons, square buildings, road centre lines + widths, GeoJSON
+    viz.py         ✅ result picture, mask previews, tile overlays, FMC error maps, learning curves, vector check
+    datasets.py    ✅ transforms, IslamabadTiles, LoveDAData (from zip)
     train.py       ✅ training loop, IoU, early stopping, checkpoints, resume
   scripts/
     make_islamabad_data.py  ✅ Step 1 (images, buildings, roads, masks; skips what exists)
@@ -122,24 +126,31 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
     make_pseudo_labels.py   ✅ Step 4
     make_tiles.py           ✅ Step 5
     eval_fmc.py             ✅ Building/Road IoU on FMC vs Google/OSM -> outputs/fmc_scores.csv
+    predict_area.py         ✅ Phase 6.1 predict + clean an area
+    make_vectors.py         ✅ Phase 6.2 mask -> GeoJSON
+    render_map.py           ⏳ Phase 6.3 site map
 ```
 - [x] Each step from the notebooks moves into the matching file, tested one at a time. `scripts/test_fmc.py` with `r2_best.pt` gives **exactly** the Kaggle FMC numbers (plain + stretch, 0.0 points difference), peak GPU 0.57 GB. Training code (`train.py`, datasets) moved and tested too (see Phase 4 test run)
 
 ## Phase 5: Check the results
-- [ ] IoU per class on the Islamabad test tiles
-- [ ] Side-by-side: satellite image | real mask | model mask
-- [ ] Compare against our old rule-based V4 masks: is the model actually better?
-- [ ] Note the common mistakes (shadows as roads? lawns as trees?) and fix with more labels or tweaks
+- [x] IoU on the test area FMC for the classes that have labels there (Building, Road): `scripts/eval_fmc.py`, `outputs/fmc_scores.csv`
+- [ ] IoU for the other classes (Forest, Grass, Vacant, Water): needs the hand-labeled tiles (Phase 1)
+- [x] Side-by-side: satellite | hits / extras / misses per class (`outputs/fmc_*_errors.png`) and satellite | raw | cleaned mask (`outputs/FMC/r3_clean_check.jpg`)
+- [x] ~~Compare against our old rule-based V4 masks~~ can't: the V4 code was lost with the old notebook
+- [x] Note the common mistakes: R2 calls shadows Water; R3 with contrast stretch calls bare ground Building; R3 finds only one carriageway of the dual main road (the other = Other); unpaved streets in empty plots come out as Other strips; attached house rows merge into one block
 
 ## Phase 6: Plug into our existing pipeline
 - [x] Run the model on a full sector with **sliding window + overlap** (`predict_big`, 1024 window, 256 overlap) (avoids ugly seams at tile edges)
-- [ ] Small cleanup: remove tiny blobs, fill holes
-- [ ] Feed masks into **Step 3** (polygons for buildings/forest/grass, skeleton lines for roads/paths)
-- [ ] **Step 4:** site map render + `f7_extracted_site.geojson`, open in QGIS to check alignment
+- [x] **Step 6.1 predict + clean** (`scripts/predict_area.py`, `src/postprocess.py`, settings in `config.py`): `r3_best.pt` on the plain image, then remove patches below a minimum area (Building 15 m², Road/Forest/Grass/Water 30 m², Vacant 50 m²; refilled from neighbours) + fill building holes < 25 m². FMC: IoU unchanged (Building 0.447, Road 0.378) but pieces drop a lot (Building 247 -> 155, Road 303 -> 98, Vacant 256 -> 101). Tested shaving building edges (opening r = 1-3 px): no precision gain, so off. Output: `outputs/{area}/r3_clean.png` + check picture. Seen: attached house rows merge into one block, inner streets have gaps (needs handling when making road lines)
+- [x] **Step 6.2 masks -> vectors -> GeoJSON** (`scripts/make_vectors.py`, `src/vectorize.py`, settings `VEC_*` / `ROAD_*` in `config.py`; added `scikit-image`): area classes -> polygons (OpenCV contours + holes, simplified 0.5 m buildings / 1.5 m others); roads -> smoothed mask -> skeleton -> traced lines, spurs cut, gaps <= 20 m bridged if straight ahead and not through buildings, width per line from the distance transform. Web-Mercator pixel -> lat/lon. FMC: 612 features in 0.6 s (155 buildings, 101 vacant, 39 grass, 224 road lines + 84 bridges, 13.7 km), road width median 6 m / p90 17 m. Round trip GeoJSON -> pixels vs mask IoU: Building 0.97, Vacant 0.97, Water 0.94, Grass 0.90 (small patches lose most to simplifying). Output `outputs/{area}/r3_site.geojson` + `r3_vectors_check.jpg`
+- [x] **Step 6.2 fixes:** (1) **unpaved streets**: long thin Other strips (3-12 m wide, >= 40 m long, >= 60% Vacant on their sides) -> Road in cleaning (FMC Road IoU 0.378 -> 0.381, recall 0.58 -> 0.61; looser versions tested and rejected: they turned road verges / gaps between houses into roads), plus joining two road ends that face each other up to 60 m apart -> NW streets now long lines; (2) **wobbly roads**: simplify by 30% of road width + Chaikin smoothing, thin holes inside roads (strip between carriageways, <= 12 m) filled; (3) **buildings**: blobs split at narrow necks (watershed, 155 -> 213 buildings) and outlines squared (rotate to main direction, edges snapped to right angles, jogs < 1.5 m removed; median 6 corners). Squared buildings vs Google: IoU 0.437 (blobby mask 0.447) -> tidier at almost no cost; (4) **Vacant** drawn as a faint fill without outline in the check picture (same style planned for the map)
+- [ ] Still open after the fixes: the dual main road's second carriageway is missing in the mask (model labels it Other; needs better road labels / Round 4), attached house rows stay one block (needs instance separation, below)
+- [ ] Open `outputs/FMC/r3_site.geojson` in QGIS over satellite to check alignment by eye
+- [ ] **Step 6.3 site map render** (`scripts/render_map.py`) from the GeoJSON. Needs the FMC reference map image to match colors / legend / layout
 - [ ] Bonus: try **building instance separation** (so attached houses become separate polygons), e.g. a 3rd "building edge" class
 
 ## Phase 7: Make it look like the reference map
-- [ ] **Road types:** measure each road's width from the mask (distance transform) and sort into main / service / street / footpath
+- [ ] **Road types:** sort into main / service / street / footpath. Width per road line is already measured (`width_m` in the GeoJSON, FMC median 6 m, p90 15 m); the sorting is still to do
 - [ ] Match our road lines to OSM roads when available, and take the `highway` type + `name` from there
 - [ ] **Building use:** pull OSM / Google Open Buildings tags (shop, school, mosque, office...); buildings without tags = Residential
 - [ ] Optional later: extra model classes for **under construction** and **vacant plot**
@@ -167,7 +178,7 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
 ---
 
 ### Current status
-- Done: patch classifier (EuroSAT V2), rule-based masks V2–V4, mask-to-vector, site map renderer, GeoJSON export
+- Done earlier (old notebook, code lost): patch classifier (EuroSAT V2), rule-based masks V2–V4, mask-to-vector, site map renderer, GeoJSON export
 - Done (Kaggle): LoveDA setup, Round 1 (urban, 5 classes, best mIoU 0.515), Round 2 (urban + rural, 7 classes, best mIoU 0.493 at epoch 17)
 - Done: Islamabad data: 7 areas of imagery, Google building + OSM road base masks
 - Done: Round 2 tested on FMC: better than Round 1 (roads, stable with contrast), still misses many houses
@@ -177,6 +188,9 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
   2. ~~Phase 4B: set up the VS Code project, move the notebook code into files, check with `scripts/test_fmc.py`~~ ✅
   3. ~~Pseudo-label the unknown pixels with `r2_best.pt` (confident only, rest = ignore)~~ ✅
   4. ~~Cut Islamabad 512 tiles (val = G-11, test = FMC), FMC baseline, training code + test run~~ ✅ (FMC to beat: Building 0.42 / Road 0.27 with stretch)
-  5. Round 3 ← **next** (after LoveDA `Train.zip` finishes): fine-tune `r2_best.pt` on Islamabad tiles (+ some LoveDA mixed in, stronger contrast augmentation, early stopping), within the 5 GB GPU cap
-  6. Test on FMC again, compare with Round 1/2
-  7. Only if still weak: add **OpenEarthMap** (5000 images, 44 countries, 0.25-0.5 m, 9.1 GB on Zenodo) and retrain
+  5. ~~Round 3: fine-tune on Islamabad tiles + LoveDA~~ ✅ (G-11 mIoU 0.620)
+  6. ~~Test on FMC again~~ ✅ R3 plain: Building 0.447 / Road 0.379 (R2: 0.422 / 0.272) ← beats Round 2
+  7. ~~Phase 6.1-6.2: predict + clean, masks -> GeoJSON, fixes (streets, smoothing, square buildings)~~ ✅
+  8. Phase 6.3: site map render ← **next** (needs the FMC reference map image)
+  9. Phase 7: road types from width + OSM, building use, street names, styling like the reference
+  10. Only if still weak: add **OpenEarthMap** (5000 images, 44 countries, 0.25-0.5 m, 9.1 GB on Zenodo) and retrain

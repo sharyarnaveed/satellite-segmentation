@@ -12,3 +12,5 @@ torch
 torchvision
 segmentation-models-pytorch
 albumentations
+# Phase 6 (vectors)
+scikit-image

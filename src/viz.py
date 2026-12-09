@@ -119,3 +119,39 @@ def save_learning_curves(history, out_path):
     plt.tight_layout()
     fig.savefig(out_path, dpi=90)
     plt.close(fig)
+
+
+def save_vector_check(img, feats, out_path, scale=1.0):
+    """Polygons (filled + outlined) and road lines (yellow, bridges cyan) on the satellite."""
+    import cv2
+    import numpy as np
+    from matplotlib.colors import to_rgb
+    base = img.copy()
+    fill = img.copy()
+    color = {n: tuple(int(v * 255) for v in to_rgb(c)) for n, c in zip(CLASS_NAMES, CLASS_COLORS)}
+    polys = [(g, p) for g, p in feats if g.geom_type == "Polygon"]
+    for g, p in polys:
+        if p["class"] == "Vacant":
+            continue
+        cv2.fillPoly(fill, [np.round(np.asarray(g.exterior.coords) - 0.5).astype(np.int32)], color[p["class"]])
+    out = cv2.addWeighted(fill, 0.45, base, 0.55, 0)
+    vac = np.zeros(img.shape[:2], np.uint8)            # Vacant: faint fill only, so it doesn't swamp
+    for g, p in feats:
+        if g.geom_type == "Polygon" and p["class"] == "Vacant":
+            cv2.fillPoly(vac, [np.round(np.asarray(g.exterior.coords) - 0.5).astype(np.int32)], 1)
+    v = vac.astype(bool)
+    out[v] = (0.82 * base[v] + 0.18 * np.array(color["Vacant"])).astype(np.uint8)
+    for g, p in polys:
+        if p["class"] == "Vacant":
+            continue
+        for ring in [g.exterior, *g.interiors]:
+            cv2.polylines(out, [np.round(np.asarray(ring.coords) - 0.5).astype(np.int32)], True,
+                          color[p["class"]], 2)
+    for g, p in feats:
+        if g.geom_type == "LineString":
+            c = (0, 255, 255) if p["gap_bridge"] else (255, 220, 0)
+            cv2.polylines(out, [np.round(np.asarray(g.coords) - 0.5).astype(np.int32)], False, c, 3)
+    if scale != 1.0:
+        out = cv2.resize(out, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    from PIL import Image
+    Image.fromarray(out).save(out_path, quality=90)

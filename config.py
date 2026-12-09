@@ -87,6 +87,39 @@ LR = 1e-4                 # lower than Round 2 (3e-4): we fine-tune, not start o
 WEIGHT_DECAY = 1e-4
 EARLY_STOP_PATIENCE = 4   # stop if val mIoU hasn't improved for this many epochs
 
+# ---- Cleaning predicted masks (Phase 6, src/postprocess.py) -------------
+MAP_MODEL = MODELS / "r3_best.pt"     # model used for maps (plain images, no stretch)
+CLEAN_MIN_BLOB_M2 = {"Building": 15, "Road": 30, "Forest": 30, "Grass": 30,
+                     "Vacant": 50, "Water": 30}   # smaller patches are removed (1 px = ~0.25 m2)
+CLEAN_BUILDING_HOLE_M2 = 25           # holes inside buildings smaller than this are filled
+CLEAN_BUILDING_OPEN_PX = 0            # shave building edges by this radius (0 = off)
+# Unpaved streets through empty plots: the model often calls them "Other" strips inside Vacant.
+# Long thin Other strips with mostly Vacant on both sides -> Road (FMC: Road IoU 0.378 -> 0.381)
+STRIP_MAX_WIDTH_M = 12                # wider Other areas are not streets
+STRIP_MIN_LENGTH_M = 40
+STRIP_MIN_WIDTH_M = 3                 # thinner = cracks / edges
+STRIP_MIN_VACANT = 0.6                # share of Vacant along the strip's sides
+
+# ---- Vectors (Phase 6, src/vectorize.py) --------------------------------
+VEC_SIMPLIFY_M = {"Building": 0.5, "Forest": 1.5, "Grass": 1.5, "Vacant": 1.5,
+                  "Water": 1.0, "Road": 1.0}   # max shift allowed when simplifying outlines
+ROAD_SMOOTH_PX = 2        # close small notches in the road mask before thinning
+ROAD_HOLE_M2 = 30         # fill holes in roads smaller than this (cars, trees over the road)
+ROAD_SPUR_M = 8           # dead-end branches shorter than this (or than the road width) are cut
+ROAD_GAP_M = 20           # bridge gaps up to this long between a road end and another road
+ROAD_GAP_ANGLE = 40       # ... only if the bridge goes roughly straight on (degrees)
+ROAD_MIN_M = 15           # loose road pieces (both ends free) shorter than this are dropped
+ROAD_MEDIAN_M = 12        # fill thin gaps inside roads up to this wide (tree strip between carriageways)
+ROAD_LONG_GAP_M = 60      # also join two road ends facing each other up to this far apart ...
+ROAD_LONG_GAP_ANGLE = 15  # ... if both point at each other within this angle (straight streets)
+ROAD_SMOOTH_FRACTION = 0.3  # simplify road lines by this share of their width (wide roads wobble less)
+
+# Buildings
+BUILDING_SPLIT_NECK_M = 1.5   # split blobs at necks this much narrower than both sides (0 = off)
+BUILDING_SQUARE = True        # square building outlines (rotate to main direction, right angles)
+BUILDING_STEP_M = 1.5         # steps / notches smaller than this are smoothed away when squaring
+BUILDING_RECT_FILL = 0.85     # use the plain rotated rectangle if it covers the shape this well
+
 # ---- Resource limits (shared machine)----------------------------------
 NICE_LEVEL = 10           # run at low CPU priority
 MAX_THREADS = 4           # cap numpy / BLAS / torch CPU threads

@@ -25,6 +25,29 @@ train_tf = A.Compose([
     ToTensorV2(),
 ])
 
+
+
+def _stretch(img, **kwargs):
+    from src.predict import stretch   # imported here: predict.py imports this file
+    return stretch(img)
+
+
+# Round 3: stronger color changes for the hazy / differently lit Islamabad imagery,
+# and sometimes the same contrast stretch we use at test time.
+train_tf_strong = A.Compose([
+    A.RandomResizedCrop(size=(512, 512), scale=(0.25, 1.0), ratio=(0.75, 1.33)),
+    A.HorizontalFlip(p=0.5),
+    A.VerticalFlip(p=0.5),
+    A.RandomRotate90(p=0.5),
+    A.Lambda(image=_stretch, name="stretch", p=0.3),
+    A.ColorJitter(brightness=0.35, contrast=0.35, saturation=0.3, hue=0.03, p=0.8),
+    A.RandomGamma(gamma_limit=(75, 135), p=0.4),
+    A.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
+    ToTensorV2(),
+])
+
+TRAIN_TF = {"r2": train_tf, "strong": train_tf_strong}
+
 # No random changes for validation / prediction
 val_tf = A.Compose([
     A.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),

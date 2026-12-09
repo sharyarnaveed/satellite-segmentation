@@ -53,3 +53,12 @@ def stretch(img, low=2, high=98):
 
 def class_shares(pred):
     return np.bincount(pred.ravel(), minlength=NUM_CLASSES) / pred.size * 100
+
+
+def binary_scores(gt, pred, c):
+    """IoU / precision / recall of class c, treating every other pixel as 'not c'."""
+    g, p = gt == c, pred == c
+    tp = (g & p).sum()
+    return {"iou": tp / max((g | p).sum(), 1),
+            "precision": tp / max(p.sum(), 1),
+            "recall": tp / max(g.sum(), 1)}
