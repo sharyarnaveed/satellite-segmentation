@@ -37,3 +37,14 @@ def get_device(mem_limit_gb=config.GPU_MEM_LIMIT_GB, min_free_gb=config.GPU_MIN_
     print(f"GPU {torch.cuda.get_device_name(0)} | cap {mem_limit_gb} GB | "
           f"machine free {free:.1f} / {total:.1f} GB")
     return torch.device("cuda")
+
+
+def get_device_or_cpu():
+    """GPU if the shared machine has room, else CPU (slower, but the web app keeps working)."""
+    import torch
+    try:
+        return get_device()
+    except RuntimeError as e:
+        print(f"{e}\nUsing CPU instead.")
+        torch.set_num_threads(config.MAX_THREADS)
+        return torch.device("cpu")

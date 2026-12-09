@@ -36,13 +36,19 @@ ZOOM = 18                 # Esri zoom 18 = ~0.5 m/px in Islamabad
 # ---- Imagery -----------------------------------------------------------
 ESRI_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
 USER_AGENT = "house-seg-learning-project"
-REQUEST_DELAY_S = 0.1     # pause between tile downloads (be polite)
+REQUEST_DELAY_S = 0.1     # pause between tile downloads (be polite), per connection
+ESRI_WORKERS = 4          # tiles downloaded at the same time (4 connections; 1 = one by one)
 
 # ---- Labels ------------------------------------------------------------
 GOOGLE_BUILDINGS_URL = ("https://storage.googleapis.com/open-buildings-data/v3/"
                         "polygons_s2_level_4_gzip/{token}_buildings.csv.gz")
 GOOGLE_S2_TOKEN = "38d"   # S2 level-4 cell covering all our areas (from the Kaggle run)
 GOOGLE_MIN_CONF = 0.70    # buildings below this confidence are not drawn
+# New places (src/google_cache.py): the first site in a region streams Google's file once and keeps
+# every building in a GOOGLE_REGION_KM box around it (Islamabad + Rawalpindi fit in 50 km),
+# split into GOOGLE_GRID_DEG grid files so a later site reads only the few it touches.
+GOOGLE_REGION_KM = 50
+GOOGLE_GRID_DEG = 0.05    # ~5 km grid files
 # Map building layer: Google outlines (fit houses better than ours, see Phase 6 alignment check) plus
 # our model's buildings only where Google has none (houses built after Google's May 2023 imagery)
 BUILDINGS_FROM_GOOGLE = True
@@ -94,6 +100,11 @@ EARLY_STOP_PATIENCE = 4   # stop if val mIoU hasn't improved for this many epoch
 
 # ---- Cleaning predicted masks (Phase 6, src/postprocess.py) -------------
 MAP_MODEL = MODELS / "r3_best.pt"     # model used for maps (plain images, no stretch)
+# Prediction for maps: one 2048 px window covers a whole 1 km site in a single pass. 2x faster than
+# 1024 px windows with the same accuracy (FMC Building 0.448 / Road 0.381 vs 0.447 / 0.379; G-11 same).
+# Bigger sites use overlapping 2048 px windows.
+MAP_PREDICT_TILE = 2048
+MAP_PREDICT_OVERLAP = 128
 CLEAN_MIN_BLOB_M2 = {"Building": 15, "Road": 30, "Forest": 30, "Grass": 30,
                      "Vacant": 50, "Water": 30}   # smaller patches are removed (1 px = ~0.25 m2)
 CLEAN_BUILDING_HOLE_M2 = 25           # holes inside buildings smaller than this are filled
@@ -216,6 +227,12 @@ MAP_ROADS = {   # colour, line width (pt), dash; main roads are a double line (r
 }
 MAP_LABEL_MIN_M = 40      # don't label road pieces shorter than this
 MAP_LABEL_SPACING_M = 250 # repeat a street name at most this often
+
+# ---- Web app (api/ + web/) -----------------------------------------------
+WEB_OUTPUTS = ROOT / "outputs" / "web"   # one folder per site: {lat}_{lon}_{size}m
+WEB_MIN_SIZE_M = 200      # site side length the user may pick
+WEB_MAX_SIZE_M = 2000     # bigger = slower and more memory (2 km = ~4000 x 4000 px)
+WEB_DEFAULT_SIZE_M = 1000
 
 # ---- Resource limits (shared machine)----------------------------------
 NICE_LEVEL = 10           # run at low CPU priority

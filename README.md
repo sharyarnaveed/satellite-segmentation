@@ -92,6 +92,6 @@ LoveDA (for training): download `Train.zip` and `Val.zip` from [Zenodo](https://
 - Masks -> GeoJSON works: square buildings, road centre lines with widths.
 - Site map: buildings from Google Open Buildings outlines + our model where Google has none (newer houses); road types, names, building use from OSM.
 - Next: one-click `make_site_map(lat, lon)`.
-- Later: masks -> map pipeline, `make_site_map(lat, lon)`, desktop app.
+- Next: web app (React in `web/`, FastAPI in `api/`): pick a location, set the area, see the map and categories, print the sheet.
 
 See [TASKS.md](TASKS.md) for details.

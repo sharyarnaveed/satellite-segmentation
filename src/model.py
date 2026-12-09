@@ -19,7 +19,8 @@ def load_model(path, device):
     if isinstance(state, dict) and "model" in state:   # in case we later save {model, optimizer, ...}
         state = state["model"]
     model.load_state_dict(state)
-    return model.to(device).eval()
+    # channels_last: same results, ~1.6x faster on CPU (and the usual layout for fp16 on GPU)
+    return model.to(device, memory_format=torch.channels_last).eval()
 
 
 def class_weights(share=LOVEDA_SHARE):

@@ -54,7 +54,7 @@ We need images **and** matching answer masks. Three sources, best used together:
 - [ ] **Hand-label a small set (~20–40 tiles)** of F-7 / Faisal Margalla City in QGIS to fix what the footprints miss (trees, grass, small paths). This is our real "final exam" set
 - [x] Check the imagery license (Esri World Imagery has use terms). If it's a problem, switch to a source that allows training
   - **Checked (2026-12-09), it is a problem as we use it now.** The World Imagery item says: licensed under the Esri Master License Agreement, the layer is *not for exporting tiles offline* (use "World Imagery (for Export)"). Esri's rules for AI extraction from World Imagery: needs an **ArcGIS organizational account**, the layer **can't be the direct input** (export a tile package first, max 150,000 tiles), results (vector + raster) are **non-commercial only**, derived rasters stay inside the organisation. We download tiles straight from the tile URL with no account, so this is not covered. Labels are fine: Google Open Buildings (CC BY 4.0) and OSM (ODbL, credit "© OpenStreetMap contributors").
-  - **Decision needed:** (a) learning / non-commercial only -> get an ArcGIS org account, export tile packages from World Imagery (for Export), keep outputs non-commercial; (b) commercial / the desktop app -> buy imagery that allows ML + derived products (Maxar, Airbus Pléiades, Planet SkySat, ~0.3-0.5 m), or use own drone imagery. OpenAerialMap has **no** Islamabad coverage (checked). Sentinel-2 is free but 10 m, too coarse for houses
+  - **Decision needed:** (a) learning / non-commercial only -> get an ArcGIS org account, export tile packages from World Imagery (for Export), keep outputs non-commercial; (b) commercial / the web app -> buy imagery that allows ML + derived products (Maxar, Airbus Pléiades, Planet SkySat, ~0.3-0.5 m), or use own drone imagery. OpenAerialMap has **no** Islamabad coverage (checked). Sentinel-2 is free but 10 m, too coarse for houses
 
 ## Phase 2: Prepare the data
 - [x] Cut big images into **512 × 512 tiles** (random crops of LoveDA, zoom 1x-2x) with matching mask tiles
@@ -84,7 +84,7 @@ We need images **and** matching answer masks. Three sources, best used together:
 - [x] Always save the best model of each round: `models/r2_best.pt`, `models/r3_best.pt` kept locally (Round 1 `best.pt` was lost on Kaggle)
 
 ## Phase 4B: Move from Kaggle to VS Code
-Why: notebooks got messy (old cells, lost variables after restarts, files wiped). A proper project with Python files is easier to rerun, debug, and later turn into the desktop app.
+Why: notebooks got messy (old cells, lost variables after restarts, files wiped). A proper project with Python files is easier to rerun, debug, and later turn into the web app.
 
 **Bring these over from Kaggle first:**
 - [x] Download `r2_best.pt` (now in `models/r2_best.pt`)
@@ -177,14 +177,43 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
 - [x] F-7 run end-to-end (a training area, used to test OSM attributes: 978 OSM places, road names on 50% of road length)
 - [ ] Write down where it works and where it fails
 
-## Phase 10: Production-grade + desktop app (later)
+## Phase 10: Production-grade + web app
 - [x] (moved to Phase 4B) Clean the notebook into Python files
-- [ ] Export the trained model to **ONNX** (runs without PyTorch, faster, works on CPU)
-- [ ] One command / API: `make_site_map(lat, lon)` -> PNG + PDF + GeoJSON
-- [ ] Desktop app: **Electron + React** UI (map to pick a location, progress, preview, export buttons)
-- [ ] Inference engine: Python backend (FastAPI) bundled with the app, or `onnxruntime-node` directly in Electron
-- [ ] Caching of downloaded tiles, error handling (no internet, no imagery), logs
-- [ ] Package installers for Windows / Mac / Linux
+- [ ] **Production check:** time each step of `make_site_map` (image, model, vectors, map) and GPU memory; decide what needs speeding up
+- [ ] Export the trained model to **ONNX** (runs without PyTorch, faster, works on CPU), only if the check says the model step is slow
+- [ ] **Backend (FastAPI)** in `api/`: route that runs `make_site_map(lat, lon, size)` as a background job, job status / progress, serves the map PNG, PDF and GeoJSON, plus class / category counts
+- [ ] **Web app (React)** in a separate `web/` folder:
+  1. user types coordinates **or** clicks a spot on the map to pick the site
+  2. user enters the area (side length in metres)
+  3. run -> progress -> show the site map
+  4. optional: show the categories (Building, Road, Forest, Grass, Vacant, Water, Other; counts / areas, toggle layers)
+  5. option to print the sheet (A4 PDF) and download GeoJSON
+- [ ] Caching of downloaded tiles, error handling (no internet, no imagery, place outside coverage), logs
+- [ ] One job at a time on the GPU (shared machine, 5 GB cap)
+
+### Phase 10 plan: new places (no Google data yet)
+Problem: a place outside our cached areas streams Google's whole region file (**1.3 GB** gzip for cell `38d`) and keeps only that site's buildings. This takes a few minutes, it happens again for every new place, and `GOOGLE_S2_TOKEN` is fixed to `38d`, so places in another S2 cell get the wrong file.
+
+- [ ] **Know if a place is new:** before running, check whether its box is already covered by a cached Google file (our 7 areas, earlier sites). The API returns `new_site: true/false`
+- [ ] **Show the user** when it's new: *"New site: getting Google building data for accuracy (first time only, a few minutes)"* with a live % from the stream (it already prints % every 50 MB; send that to the job status instead), then the normal steps
+- [ ] **Stream once per region, not once per place:** while streaming, keep every building in a bigger box (Islamabad + Rawalpindi), not just the site, in one cache file. Then every later site in that box is instant
+- [ ] **Right file for any place:** work out the S2 level-4 cell token from lat/lon instead of the fixed `38d`
+- [ ] **Run steps that don't need Google first:** image + model run while Google streams, so the user waits less
+- [ ] If Google has no data / download fails: still make the map with our model's buildings only, and tell the user ("lower accuracy: Google buildings not available")
+
+Job progress the web app shows, in order:
+1. *New site: getting Google building data for accuracy* (only for new places, with %)
+2. Downloading satellite image
+3. Running the model
+4. Roads, buildings and names (OSM + Google)
+5. Drawing the map -> done: map, categories, Print sheet, GeoJSON
+
+### Phase 10 order of work
+1. Production check (timings, GPU memory) on FMC (cached) and one new place
+2. Google data for new places (plan above)
+3. Backend `api/` (FastAPI): jobs, progress, files, categories
+4. Frontend `web/` (React + Vite + Leaflet): pick location, area, progress, map, categories, print
+5. Error handling, area size limit, logs
 
 ---
 

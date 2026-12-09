@@ -26,10 +26,11 @@ def _in_any_box(lat, lon, boxes):
     return any(s <= lat <= n and w <= lon <= e for s, w, n, e in boxes)
 
 
-def stream_google_buildings(boxes, out_csv, token=config.GOOGLE_S2_TOKEN, min_conf=0.65):
+def stream_google_buildings(boxes, out_csv, token=config.GOOGLE_S2_TOKEN, min_conf=0.65, progress=None):
     """Stream the Google region file and keep rows whose center is inside one of `boxes`.
 
     boxes: list of (south, west, north, east). Writes only the kept rows to out_csv.
+    progress: optional callback(fraction 0-1), called about every 10 MB (the web app's progress bar).
     """
     url = config.GOOGLE_BUILDINGS_URL.format(token=token)
     total = int(requests.head(url, timeout=30).headers["content-length"])
@@ -69,6 +70,8 @@ def stream_google_buildings(boxes, out_csv, token=config.GOOGLE_S2_TOKEN, min_co
                                 _in_any_box(float(row[i_lat]), float(row[i_lon]), boxes):
                             writer.writerow(row)
                             kept += 1
+                    if progress and pos // (10 << 20) != (pos - len(chunk)) // (10 << 20):
+                        progress(pos / total)
                     if pos // (50 << 20) != (pos - len(chunk)) // (50 << 20):   # every 50 MB
                         print(f"  {pos / total:5.1%} streamed | rows {seen:,} | kept {kept:,}", flush=True)
                 retries = 0
@@ -97,22 +100,23 @@ def load_google_rings(csv_path, min_conf=config.GOOGLE_MIN_CONF):
 
 
 # ---------------------------------------------------------------- OSM roads
-def overpass(query):
-    """Run an Overpass query, trying each server a few times. Returns the parsed JSON."""
+def overpass(query, rounds=3):
+    """Run an Overpass query. A failing server is skipped right away (the next one is tried),
+    with a short pause only after every server has failed once. Returns the parsed JSON."""
     data = None
-    for url in config.OVERPASS_URLS:
-        for attempt in range(3):
+    for attempt in range(rounds):
+        for url in config.OVERPASS_URLS:
             try:
-                r = requests.post(url, data={"data": query}, timeout=180,
+                r = requests.post(url, data={"data": query}, timeout=90,
                                   headers={"User-Agent": config.USER_AGENT})
                 r.raise_for_status()
                 data = r.json()
                 break
             except Exception as e:
                 print(f"  Overpass {url} attempt {attempt + 1} failed: {e}")
-                time.sleep(10 * (attempt + 1))
         if data:
             break
+        time.sleep(5 * (attempt + 1))
     if not data:
         raise RuntimeError("All Overpass servers failed. Try again later.")
     return data

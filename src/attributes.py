@@ -39,24 +39,30 @@ def load_osm_roads(area, info, W, H):
     return out
 
 
+def _csv_rows(paths):
+    for path in paths:
+        with open(path) as f:
+            yield from csv.DictReader(f)
+
+
 def load_google_buildings(info, W, H, csv_path=config.ISB_FOOTPRINTS / "google_buildings.csv"):
     """Google Open Buildings in the image (confidence >= GOOGLE_MIN_CONF), as [(pixel polygon, confidence)],
-    clipped to the image frame."""
+    clipped to the image frame. csv_path: one path or a list of paths (grid files from src/google_cache)."""
     s, w, n, e = image_bounds(info, W, H, config.LABEL_MARGIN_M)
     frame = box(0, 0, W, H)
     out = []
-    with open(csv_path) as f:
-        for row in csv.DictReader(f):
-            conf = float(row["confidence"])
-            if conf < config.GOOGLE_MIN_CONF or not (s <= float(row["latitude"]) <= n
-                                                     and w <= float(row["longitude"]) <= e):
-                continue
-            g = wkt.loads(row["geometry"])
-            for q in getattr(g, "geoms", [g]):
-                pts = [latlon_to_pixel(lat, lon, info["zoom"]) for lon, lat in q.exterior.coords]
-                q = shapely.Polygon([(x - info["x0"], y - info["y0"]) for x, y in pts])
-                if q.intersects(frame):
-                    out.append((q if q.within(frame) else q.intersection(frame), conf))
+    paths = csv_path if isinstance(csv_path, (list, tuple)) else [csv_path]
+    for row in _csv_rows(paths):
+        conf = float(row["confidence"])
+        if conf < config.GOOGLE_MIN_CONF or not (s <= float(row["latitude"]) <= n
+                                                 and w <= float(row["longitude"]) <= e):
+            continue
+        g = wkt.loads(row["geometry"])
+        for q in getattr(g, "geoms", [g]):
+            pts = [latlon_to_pixel(lat, lon, info["zoom"]) for lon, lat in q.exterior.coords]
+            q = shapely.Polygon([(x - info["x0"], y - info["y0"]) for x, y in pts])
+            if q.intersects(frame):
+                out.append((q if q.within(frame) else q.intersection(frame), conf))
     return out
 
 

@@ -16,14 +16,17 @@ def _positions(length, tile, step):
     return pos
 
 
-@torch.no_grad()
+@torch.inference_mode()
 def predict_big(model, img, device, tile=1024, overlap=256):
     """Class probabilities (C, H, W) for an RGB uint8 image of any size.
 
     Overlapping windows are averaged so there are no seams at tile edges.
-    One window at a time keeps GPU memory small (~1-2 GB).
+    One window at a time keeps GPU memory small (~1-2 GB at 1024 px).
+    An image smaller than the window is run in one pass, padded only to a multiple of 32.
     """
     H, W = img.shape[:2]
+    if H <= tile and W <= tile:
+        tile = -(-max(H, W) // 32) * 32
     ph, pw = max(tile - H, 0), max(tile - W, 0)
     img_p = np.pad(img, ((0, ph), (0, pw), (0, 0)), mode="reflect")
     Hp, Wp = img_p.shape[:2]
@@ -35,6 +38,7 @@ def predict_big(model, img, device, tile=1024, overlap=256):
     for y in _positions(Hp, tile, step):
         for x in _positions(Wp, tile, step):
             t = val_tf(image=img_p[y:y + tile, x:x + tile])["image"].unsqueeze(0).to(device)
+            t = t.contiguous(memory_format=torch.channels_last)
             with torch.autocast(device.type, enabled=device.type == "cuda"):   # fp16, as on Kaggle
                 p = F.softmax(model(t).float(), dim=1)[0].cpu()
             probs[:, y:y + tile, x:x + tile] += p
