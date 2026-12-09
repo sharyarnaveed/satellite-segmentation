@@ -120,6 +120,65 @@ BUILDING_SQUARE = True        # square building outlines (rotate to main directi
 BUILDING_STEP_M = 1.5         # steps / notches smaller than this are smoothed away when squaring
 BUILDING_RECT_FILL = 0.85     # use the plain rotated rectangle if it covers the shape this well
 
+# ---- Road types (Phase 7, src/attributes.py) ----------------------------
+# Our road lines are matched to OSM roads; the OSM highway tag gives the map type.
+OSM_ROAD_TYPE = {
+    **dict.fromkeys(["motorway", "trunk", "primary", "secondary", "tertiary", "motorway_link",
+                     "trunk_link", "primary_link", "secondary_link", "tertiary_link"], "main"),
+    "service": "service",
+    **dict.fromkeys(["residential", "unclassified", "living_street", "road", "track"], "street"),
+    **dict.fromkeys(["footway", "path", "pedestrian", "steps", "cycleway"], "footpath"),
+}
+ROAD_TYPES = ["main", "service", "street", "footpath"]   # most to least important
+ROAD_MATCH_M = 10         # our line point counts as on an OSM road if within this (or width/2 + 4 m)
+ROAD_MATCH_ANGLE = 30     # ... and running the same direction within this (degrees)
+ROAD_MATCH_SHARE = 0.5    # line takes the OSM road that covers at least this share of it
+# No OSM match: type from measured width. FMC widths: OSM residential median 6 m / p90 11 m,
+# tertiary (the main roads) median 24 m / p10 9 m. Service roads can't be told apart by width.
+ROAD_MAIN_MIN_M = 14      # this wide or wider = main
+ROAD_MAIN_MIN_LEN_M = 50  # ... and at least this long and 3x longer than wide (shorter wide pieces are
+                          # side-street stubs measured at a junction, FMC: 11 of them, all < 55 m)
+ROAD_FOOTPATH_MAX_M = 3   # narrower = footpath
+
+# ---- Building use (Phase 7, src/attributes.py) ---------------------------
+# From OSM tags; "*" = any value. When one building gets several uses, the most common
+# non-Residential one wins, ties broken by BUILDING_USES order.
+BUILDING_USES = ["Religious", "Educational", "Institutional", "Commercial", "Under construction",
+                 "Residential"]
+OSM_USE = {
+    "Religious": {"amenity": ["place_of_worship"], "landuse": ["religious"],
+                  "building": ["mosque", "church", "temple", "shrine", "religious", "chapel", "cathedral"]},
+    "Educational": {"amenity": ["school", "college", "university", "kindergarten", "madrasa",
+                                "language_school", "training", "music_school", "driving_school"],
+                    "building": ["school", "college", "university", "kindergarten"], "landuse": ["education"]},
+    "Institutional": {"amenity": ["hospital", "clinic", "doctors", "dentist", "police", "townhall",
+                                  "courthouse", "post_office", "community_centre", "library", "fire_station",
+                                  "embassy", "social_facility", "public_building"],
+                      "healthcare": ["*"], "office": ["government", "diplomatic", "ngo", "association"],
+                      "building": ["government", "public", "hospital", "civic", "military"],
+                      "landuse": ["military", "institutional"]},
+    "Commercial": {"shop": ["*"], "craft": ["*"], "office": ["*"],
+                   "amenity": ["restaurant", "cafe", "fast_food", "bank", "fuel", "pharmacy", "marketplace",
+                               "ice_cream", "bar", "food_court", "car_wash", "car_rental", "cinema",
+                               "bureau_de_change", "money_transfer", "internet_cafe", "veterinary"],
+                   "tourism": ["hotel", "guest_house", "hostel", "motel"],
+                   "building": ["commercial", "retail", "office", "hotel", "supermarket", "kiosk", "shop",
+                                "warehouse", "industrial"],
+                   "landuse": ["commercial", "retail", "industrial"]},
+    "Under construction": {"building": ["construction"], "landuse": ["construction"]},
+    "Residential": {"building": ["house", "residential", "apartments", "detached", "terrace", "bungalow",
+                                 "semidetached_house"], "landuse": ["residential"]},
+}
+USE_OVERLAP = 0.3         # OSM outline counts if it covers this share of our building (or vice versa)
+USE_POINT_BUFFER_M = 4    # OSM points (shops, mosques...) count if within this of our building
+USE_POINT_PER_M2 = 1000   # when points are the only evidence: need 1 point per this many m2 (F-7: merged
+                          # blocks of ~20 houses, 2000-10000 m2, turned Commercial from a single shop point)
+                          # (Google/OSM outlines sit ~4 m off the imagery, see Phase 6)
+# Rule when OSM says nothing (new sectors like FMC have almost no OSM tags):
+# big building right next to a main road = Commercial (plazas along the boulevards)
+USE_RULE_COMMERCIAL_M2 = 600
+USE_RULE_MAIN_ROAD_M = 25 # building edge within this of a main road centre line
+
 # ---- Resource limits (shared machine)----------------------------------
 NICE_LEVEL = 10           # run at low CPU priority
 MAX_THREADS = 4           # cap numpy / BLAS / torch CPU threads

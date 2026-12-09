@@ -25,6 +25,7 @@ import numpy as np  # noqa: E402
 import shapely  # noqa: E402
 from PIL import Image  # noqa: E402
 
+from src.attributes import add_building_use, add_road_types, load_osm_places, load_osm_roads  # noqa: E402
 from src.classes import CLASS_NAMES  # noqa: E402
 from src.vectorize import AREA_CLASSES, to_pixels, vectorize, write_geojson  # noqa: E402
 from src.viz import save_vector_check  # noqa: E402
@@ -52,6 +53,9 @@ def main():
 
     t = time.time()
     feats = vectorize(mask, info)
+    osm = load_osm_roads(args.area, info, mask.shape[1], mask.shape[0])
+    add_road_types(feats, osm, info["m_per_px"])
+    add_building_use(feats, load_osm_places(args.area, info, mask.shape[1], mask.shape[0]), info["m_per_px"])
     gj = out_dir / f"{args.tag}_site.geojson"
     write_geojson(feats, info, gj)
     print(f"{args.area}: {len(feats)} features in {time.time() - t:.1f}s -> {gj.relative_to(config.ROOT)} "
@@ -62,6 +66,16 @@ def main():
     print(f"  roads: {sum(p['length_m'] for p in roads) / 1000:.2f} km of centre line, "
           f"{sum(p['gap_bridge'] for p in roads)} gap bridges, widths (m) "
           f"p10/median/p90 = {np.percentile([p['width_m'] for p in roads], [10, 50, 90]).round(1).tolist()}")
+    km = Counter()
+    for p in roads:
+        km[(p['road_type'], p['type_from'])] += p['length_m'] / 1000
+    print("  road types (km, source):", ", ".join(f"{t} {s} {v:.2f}" for (t, s), v in sorted(km.items())))
+    bl = [p for _, p in feats if p['class'] == 'Building']
+    print("  building use (count, source):", ", ".join(
+        f"{u} {s} {v}" for (u, s), v in sorted(Counter((p['use'], p['use_from']) for p in bl).items())))
+    named = sum(p['length_m'] for p in roads if p['name']) / sum(p['length_m'] for p in roads)
+    print(f"  named: {named:.0%} of road length, "
+          f"{len({p['name'] for p in roads if p['name']})} names, e.g. {sorted({p['name'] for p in roads if p['name']})[:6]}")
 
     # Round trip: read the GeoJSON back, convert to pixels, compare with the mask
     back = json.loads(gj.read_text())["features"]

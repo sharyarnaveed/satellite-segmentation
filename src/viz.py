@@ -121,15 +121,32 @@ def save_learning_curves(history, out_path):
     plt.close(fig)
 
 
+# Road colours in the check picture (bright, to stand out on the satellite; not the final map style)
+ROAD_TYPE_COLORS = {"main": (255, 40, 40), "service": (255, 150, 0), "street": (255, 235, 0),
+                    "footpath": (255, 255, 255)}
+
+
+# Building colours by use in the check picture (Residential keeps the Building class colour)
+USE_COLORS = {"Residential": (230, 90, 140), "Commercial": (40, 110, 255), "Religious": (0, 200, 90),
+              "Educational": (255, 140, 0), "Institutional": (160, 60, 220),
+              "Under construction": (130, 130, 130)}
+
+
 def save_vector_check(img, feats, out_path, scale=1.0):
-    """Polygons (filled + outlined) and road lines (yellow, bridges cyan) on the satellite."""
+    """Polygons (filled + outlined) and road lines on the satellite. Roads coloured by road_type
+    (main red, service orange, street yellow, footpath white); untyped: yellow, bridges cyan.
+    Buildings coloured by use when set: residential pink, commercial blue, religious green,
+    educational orange, institutional purple, under construction grey."""
     import cv2
     import numpy as np
     from matplotlib.colors import to_rgb
     base = img.copy()
     fill = img.copy()
     color = {n: tuple(int(v * 255) for v in to_rgb(c)) for n, c in zip(CLASS_NAMES, CLASS_COLORS)}
-    polys = [(g, p) for g, p in feats if g.geom_type == "Polygon"]
+    for n, c in USE_COLORS.items():
+        color["use:" + n] = c
+    polys = [(g, {**p, "class": "use:" + p["use"]} if "use" in p else p)
+             for g, p in feats if g.geom_type == "Polygon"]
     for g, p in polys:
         if p["class"] == "Vacant":
             continue
@@ -149,8 +166,11 @@ def save_vector_check(img, feats, out_path, scale=1.0):
                           color[p["class"]], 2)
     for g, p in feats:
         if g.geom_type == "LineString":
-            c = (0, 255, 255) if p["gap_bridge"] else (255, 220, 0)
-            cv2.polylines(out, [np.round(np.asarray(g.coords) - 0.5).astype(np.int32)], False, c, 3)
+            c = ROAD_TYPE_COLORS.get(p.get("road_type"), (255, 220, 0))
+            if p["gap_bridge"] and "road_type" not in p:
+                c = (0, 255, 255)
+            cv2.polylines(out, [np.round(np.asarray(g.coords) - 0.5).astype(np.int32)], False, c,
+                          5 if p.get("road_type") == "main" else 3)
     if scale != 1.0:
         out = cv2.resize(out, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     from PIL import Image

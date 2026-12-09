@@ -97,10 +97,8 @@ def load_google_rings(csv_path, min_conf=config.GOOGLE_MIN_CONF):
 
 
 # ---------------------------------------------------------------- OSM roads
-def fetch_osm_roads(boxes, out_json):
-    """Download highway ways inside `boxes` from Overpass. Saves [{id, kind, name, coords}]."""
-    parts = "".join(f'way["highway"]({s},{w},{n},{e});' for s, w, n, e in boxes)
-    query = f"[out:json][timeout:120];({parts});out geom tags;"
+def overpass(query):
+    """Run an Overpass query, trying each server a few times. Returns the parsed JSON."""
     data = None
     for url in config.OVERPASS_URLS:
         for attempt in range(3):
@@ -117,6 +115,13 @@ def fetch_osm_roads(boxes, out_json):
             break
     if not data:
         raise RuntimeError("All Overpass servers failed. Try again later.")
+    return data
+
+
+def fetch_osm_roads(boxes, out_json):
+    """Download highway ways inside `boxes` from Overpass. Saves [{id, kind, name, name_en, ref, coords}]."""
+    parts = "".join(f'way["highway"]({s},{w},{n},{e});' for s, w, n, e in boxes)
+    data = overpass(f"[out:json][timeout:120];({parts});out geom tags;")
 
     roads = []
     for el in data["elements"]:
@@ -127,12 +132,45 @@ def fetch_osm_roads(boxes, out_json):
             "id": el["id"],
             "kind": tags.get("highway", ""),
             "name": tags.get("name", ""),
+            "name_en": tags.get("name:en", ""),   # many Islamabad streets have name = Urdu only
+            "ref": tags.get("ref", ""),
             "coords": [(p["lon"], p["lat"]) for p in el["geometry"]],
         })
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_json.write_text(json.dumps(roads))
     print(f"  saved {len(roads):,} road lines -> {out_json.name}")
     return roads
+
+
+PLACE_KEYS = ["building", "amenity", "shop", "office", "landuse", "tourism", "healthcare", "craft",
+              "religion", "name", "name:en"]
+
+
+def fetch_osm_places(box, out_json):
+    """Buildings, shops, amenities, offices and land use inside one (s, w, n, e) box, for building use.
+    Saves [{id, osm_type, tags, geom}], geom = [lon, lat] for points or [[lon, lat], ...] outer rings."""
+    b = "({},{},{},{})".format(*box)
+    parts = "".join(f'nwr["{k}"]{b};' for k in ["building", "amenity", "shop", "office", "landuse",
+                                                "tourism", "healthcare", "craft"])
+    data = overpass(f"[out:json][timeout:120];({parts});out geom tags;")
+    places = []
+    for el in data["elements"]:
+        tags = {k: v for k, v in el.get("tags", {}).items() if k in PLACE_KEYS}
+        if el["type"] == "node":
+            geom = [el["lon"], el["lat"]]
+        elif el["type"] == "way" and len(el.get("geometry", [])) >= 4:
+            geom = [[[p["lon"], p["lat"]] for p in el["geometry"]]]
+        elif el["type"] == "relation":     # multipolygon: outer member ways, joined into rings later
+            geom = [[[p["lon"], p["lat"]] for p in m["geometry"]] for m in el.get("members", [])
+                    if m.get("role") == "outer" and m.get("geometry")]
+        else:
+            continue
+        if geom:
+            places.append({"id": el["id"], "osm_type": el["type"], "tags": tags, "geom": geom})
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_json.write_text(json.dumps(places))
+    print(f"  saved {len(places):,} OSM places -> {out_json.name}")
+    return places
 
 
 # ---------------------------------------------------------------- Base masks
