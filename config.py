@@ -43,6 +43,11 @@ GOOGLE_BUILDINGS_URL = ("https://storage.googleapis.com/open-buildings-data/v3/"
                         "polygons_s2_level_4_gzip/{token}_buildings.csv.gz")
 GOOGLE_S2_TOKEN = "38d"   # S2 level-4 cell covering all our areas (from the Kaggle run)
 GOOGLE_MIN_CONF = 0.70    # buildings below this confidence are not drawn
+# Map building layer: Google outlines (fit houses better than ours, see Phase 6 alignment check) plus
+# our model's buildings only where Google has none (houses built after Google's May 2023 imagery)
+BUILDINGS_FROM_GOOGLE = True
+GOOGLE_KEEP_OVERLAP = 0.3 # keep our building if Google covers less than this share of it
+GOOGLE_KEEP_MIN_M2 = 20   # drop kept pieces smaller than this (after trimming off Google's outlines)
 LABEL_MARGIN_M = 100      # fetch labels a bit beyond the image edge
 
 OVERPASS_URLS = [
@@ -185,6 +190,7 @@ USE_POINT_PER_M2 = 1000   # when points are the only evidence: need 1 point per 
 # Rule when OSM says nothing (new sectors like FMC have almost no OSM tags):
 # big building right next to a main road = Commercial (plazas along the boulevards)
 USE_RULE_COMMERCIAL_M2 = 600
+USE_RULE_GROUP_GAP_M = 1  # buildings closer than this count as one group for the size (plaza = row of units)
 USE_RULE_MAIN_ROAD_M = 25 # building edge within this of a main road centre line
 
 # ---- Site map (Phase 6.3, src/render.py) -----------------------------------

@@ -1,5 +1,8 @@
 """Phase 7: map attributes for our vectors, taken from OSM where possible.
 
+Building layer: Google Open Buildings outlines, plus our model's buildings only where Google has none
+(see use_google_buildings).
+
 Building use: see add_building_use (OSM outlines / points, then land use, then a size rule).
 
 Road types: each of our road lines is matched to the OSM road it runs along (close + same direction
@@ -7,12 +10,14 @@ for most of its length) and takes its highway type, name and id. Unmatched lines
 their measured width; unmatched gap bridges take the type of the roads they connect (the less important one:
 a street bridged into a main road stays a street).
 """
+import csv
 import json
 from collections import Counter
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString, Point
+from shapely import wkt
+from shapely.geometry import LineString, Point, box
 from shapely.ops import polygonize, unary_union
 
 import config
@@ -32,6 +37,55 @@ def load_osm_roads(area, info, W, H):
         pts = [latlon_to_pixel(lat, lon, info["zoom"]) for lon, lat in r["coords"]]
         out.append((LineString([(x - info["x0"], y - info["y0"]) for x, y in pts]), r))
     return out
+
+
+def load_google_buildings(info, W, H, csv_path=config.ISB_FOOTPRINTS / "google_buildings.csv"):
+    """Google Open Buildings in the image (confidence >= GOOGLE_MIN_CONF), as [(pixel polygon, confidence)],
+    clipped to the image frame."""
+    s, w, n, e = image_bounds(info, W, H, config.LABEL_MARGIN_M)
+    frame = box(0, 0, W, H)
+    out = []
+    with open(csv_path) as f:
+        for row in csv.DictReader(f):
+            conf = float(row["confidence"])
+            if conf < config.GOOGLE_MIN_CONF or not (s <= float(row["latitude"]) <= n
+                                                     and w <= float(row["longitude"]) <= e):
+                continue
+            g = wkt.loads(row["geometry"])
+            for q in getattr(g, "geoms", [g]):
+                pts = [latlon_to_pixel(lat, lon, info["zoom"]) for lon, lat in q.exterior.coords]
+                q = shapely.Polygon([(x - info["x0"], y - info["y0"]) for x, y in pts])
+                if q.intersects(frame):
+                    out.append((q if q.within(frame) else q.intersection(frame), conf))
+    return out
+
+
+def use_google_buildings(feats, google, mpp):
+    """Replaces our Building features (in place) with Google's outlines, keeping ours only where Google has
+    none: less than GOOGLE_KEEP_OVERLAP of our building covered by Google (mostly houses built after
+    Google's imagery). A kept building is trimmed where it touches a Google one; pieces under
+    GOOGLE_KEEP_MIN_M2 are dropped. Adds `source` (google / model) and `confidence` (Google only).
+    Returns (n Google, n ours kept)."""
+    gpolys = [g for g, _ in google]
+    gunion = unary_union(gpolys) if gpolys else shapely.Polygon()
+    keep = []
+    for g, p in feats:
+        if p["class"] != "Building":
+            continue
+        if g.intersection(gunion).area >= config.GOOGLE_KEEP_OVERLAP * g.area:
+            continue
+        g = g.difference(gunion)
+        for q in getattr(g, "geoms", [g]):
+            if q.geom_type == "Polygon" and q.area * mpp * mpp >= config.GOOGLE_KEEP_MIN_M2:
+                keep.append((q, {"class": "Building", "area_m2": round(q.area * mpp * mpp, 1), "source": "model"}))
+    feats[:] = [f for f in feats if f[1]["class"] != "Building"]
+    for g, conf in google:
+        for q in getattr(g, "geoms", [g]):
+            if q.geom_type == "Polygon" and not q.is_empty:
+                feats.append((q, {"class": "Building", "area_m2": round(q.area * mpp * mpp, 1),
+                                  "source": "google", "confidence": round(conf, 3)}))
+    feats.extend(keep)
+    return len(google), len(keep)
 
 
 def _direction(line, d, step):
@@ -199,7 +253,8 @@ def add_building_use(feats, places, mpp):
     1. OSM outlines (not land use) overlapping the building, or OSM points on / next to it
        (points alone need 1 per USE_POINT_PER_M2 of building, so a single shop can't claim a merged block)
     2. else the OSM land-use area the building's centre falls in
-    3. else rule: big building next to a main road = Commercial
+    3. else rule: big building next to a main road = Commercial ("big" counts the whole group of
+       touching buildings: Google outlines split a plaza into separate shop units)
     4. else Residential"""
     def is_landuse(t):                                 # land-use-only areas (whole blocks)
         return "landuse" in t and not any(k in t for k in config.OSM_USE["Commercial"] if k != "landuse") \
@@ -210,6 +265,18 @@ def add_building_use(feats, places, mpp):
     tree_l = shapely.STRtree([g for g, _, _ in landuse]) if landuse else None
     main = unary_union([g for g, p in feats if p["class"] == "Road" and p.get("road_type") == "main"])
     buf = config.USE_POINT_BUFFER_M / mpp
+    # area of each group of touching buildings (gap < USE_RULE_GROUP_GAP_M)
+    bl = [(g, p) for g, p in feats if p["class"] == "Building"]
+    group_m2 = {}
+    if bl:
+        half = config.USE_RULE_GROUP_GAP_M / 2 / mpp
+        comps = list(getattr(u := unary_union([g.buffer(half) for g, _ in bl]), "geoms", [u]))
+        tree_c = shapely.STRtree(comps)
+        member = [int(tree_c.query(g.representative_point(), predicate="within")[0]) for g, _ in bl]
+        tot = Counter()
+        for (_, p), c in zip(bl, member):
+            tot[c] += p["area_m2"]
+        group_m2 = {id(p): tot[c] for (_, p), c in zip(bl, member)}
     for g, p in feats:
         if p["class"] != "Building":
             continue
@@ -232,7 +299,7 @@ def add_building_use(feats, places, mpp):
         if use is None and tree_l is not None:
             c = g.representative_point()
             use, src = _pick([landuse[i][2] for i in tree_l.query(c, predicate="within")]), "osm_landuse"
-        if use is None and p["area_m2"] >= config.USE_RULE_COMMERCIAL_M2 and not main.is_empty \
+        if use is None and group_m2[id(p)] >= config.USE_RULE_COMMERCIAL_M2 and not main.is_empty \
                 and g.distance(main) * mpp <= config.USE_RULE_MAIN_ROAD_M:
             use, src = "Commercial", "rule"
         if use is None:

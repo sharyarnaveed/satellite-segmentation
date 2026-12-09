@@ -208,8 +208,11 @@ def render_site_map(feats, info, W, H, place, out_base, title="Site Map"):
     ns, ew = ("N" if lat >= 0 else "S"), ("E" if lon >= 0 else "W")
     side.text(1.0, 0.07, f"{place}\n{abs(lat):.5f}° {ns}, {abs(lon):.5f}° {ew}", ha="right", va="bottom",
               fontsize=8.5, fontweight="bold")
-    side.text(1.0, 0.0, "Buildings, roads, land cover: segmentation model on Esri World Imagery\n"
-              "Road types, names, building use: © OpenStreetMap contributors", ha="right", va="bottom",
+    credit = ("Buildings: Google Open Buildings (CC BY 4.0), newer ones: segmentation model\n"
+              "Roads, land cover: segmentation model on Esri World Imagery\n"
+              if any(p.get("source") == "google" for _, p in polys) else
+              "Buildings, roads, land cover: segmentation model on Esri World Imagery\n")
+    side.text(1.0, 0.0, credit + "Road types, names, building use: © OpenStreetMap contributors", ha="right", va="bottom",
               fontsize=5.5, color="#666666")
 
     paths = []
@@ -230,7 +233,8 @@ def map_geojson(src_path, out_path):
         p = f["properties"]
         if p["class"] == "Building":
             props = {"layer": "building", "type": "building", "use": p.get("use", "Residential"),
-                     "name": p.get("name", ""), "area_m2": p["area_m2"], "use_from": p.get("use_from", "")}
+                     "name": p.get("name", ""), "area_m2": p["area_m2"], "use_from": p.get("use_from", ""),
+                     "source": p.get("source", "model")}
         elif p["class"] == "Road":
             props = {"layer": "road", "type": p.get("road_type", "street"), "use": "", "name": p.get("name", ""),
                      "width_m": p["width_m"], "length_m": p["length_m"], "osm_highway": p.get("osm_highway", "")}

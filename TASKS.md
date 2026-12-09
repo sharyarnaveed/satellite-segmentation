@@ -2,11 +2,11 @@
 
 **Goal:** train a model that looks at a high-detail satellite image of Islamabad (F-7, Faisal Margalla City, etc.) and marks every pixel as **Building, Road, Forest, Grass, Vacant, Water, or Other** (7 classes). Then we turn those marks into clean polygons and lines and draw the QGIS-style site map + GeoJSON, like we already do.
 
-**Big change from before:** the old notebook (EuroSAT V2) gives **one label per 640 m square**. That's way too coarse for houses. Now we want **one label per pixel** on ~0.5 m imagery. That kind of model is called **semantic segmentation** (U-Net style). Our hand-tuned color rules from V2–V4 get replaced by the trained model. The old vector + map code (Step 3 + Step 4) was lost with the old notebook, so it is being rebuilt in Phase 6.
+**Big change from before:** the old notebook (EuroSAT V2) gives **one label per 640 m square**. That's way too coarse for houses. Now we want **one label per pixel** on ~0.5 m imagery. That kind of model is called **semantic segmentation** (U-Net style). Our hand-tuned color rules from V2–V4 get replaced by the trained model. The old vector + map code (Step 3 + Step 4) was lost with the old notebook, so it was rebuilt in Phase 6 + 7.
 
 ```
-Satellite image -> [trained model] -> pixel masks -> polygons/lines -> site map + GeoJSON
-                   (replaces our HSV rules)        (Phase 6, done)    (Phase 6, to do)
+Satellite image -> [trained model] -> pixel masks -> polygons/lines -> OSM attributes -> site map + GeoJSON
+                   (replaces our HSV rules)        (Phase 6, done)    (Phase 7, done)    (Phase 6.3, done)
 ```
 
 ---
@@ -21,11 +21,11 @@ One function: `make_site_map(lat, lon)` -> a QGIS-style map PNG/PDF + GeoJSON, l
 **Where each part comes from:**
 | Part | Source |
 |---|---|
-| Building shapes | our trained model |
+| Building shapes | Google Open Buildings outlines (fit houses better), + our trained model only where Google has none (newer houses), see Phase 6 |
 | Road shapes | our trained model |
-| Road type (main / service / street / footpath) | measured road width from the mask, plus OSM `highway` tag when available |
-| Building use (residential, commercial...) | **can't be seen reliably from above**, so: OSM/Google tags + simple rules (size, near main road), default = Residential |
-| Street names | OSM `name` tags (the image has no text) |
+| Road type (main / service / street / footpath) | OSM `highway` tag of the matched OSM road (97% of FMC road length), else measured width from the mask |
+| Building use (residential, commercial...) | **can't be seen reliably from above**, so: OSM tags (outlines, points, land use) + rule (big + next to main road = Commercial), default = Residential. Google Open Buildings has no use tags |
+| Street names | OSM `name:en`, else `name`, else `ref` (the image has no text) |
 | Under construction / vacant plot | could be an extra model class later (bare soil inside plot) |
 
 ---
@@ -108,12 +108,12 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
   config.py        ✅ paths, areas, label/pseudo settings, resource limits
   data/            ✅ islamabad/ (images, masks, footprints, previews, tiles), cache/esri/, loveda/ (Train.zip, Val.zip)
   models/          ✅ r2_best.pt, r3_best.pt
-  outputs/         ✅ fmc_scores.csv, FMC error maps, r3/ (training curves), FMC/ (masks, GeoJSON, check pictures)
+  outputs/         ✅ fmc_scores.csv, FMC error maps, r3/ (training curves), FMC/ + F-7/ (masks, GeoJSON, check pictures, site map PNG/PDF/GeoJSON, FMC alignment check)
   src/
     classes.py     ✅ LOVEDA_TO_OURS, CLASS_NAMES, CLASS_COLORS, LoveDA class shares
     resources.py   ✅ CPU/GPU limits (nice, threads, 5 GB GPU cap)
     imagery.py     ✅ Esri download (get_esri_image) with tile cache, tile math
-    labels.py      ✅ Google buildings (streamed), OSM roads (Overpass), base masks
+    labels.py      ✅ Google buildings (streamed), Overpass helper, OSM roads + places, base masks
     pseudo.py      ✅ pseudo-labels: confidence + TTA + green/grass rules
     model.py       ✅ build/load U-Net, loss (CE + Dice), class weights
     predict.py     ✅ predict_big (sliding window), stretch, binary_scores
@@ -121,7 +121,7 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
     vectorize.py   ✅ polygons, square buildings, road centre lines + widths, GeoJSON
     render.py      ✅ site map drawing (A4), map GeoJSON
     attributes.py  ✅ road types + names, building use (OSM, land use, size rule)
-    viz.py         ✅ result picture, mask previews, tile overlays, FMC error maps, learning curves, vector check
+    viz.py         ✅ result picture, mask previews, tile overlays, FMC error maps, learning curves, vector check (roads by type, buildings by use)
     datasets.py    ✅ transforms, IslamabadTiles, LoveDAData (from zip)
     train.py       ✅ training loop, IoU, early stopping, checkpoints, resume
   scripts/
@@ -131,7 +131,7 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
     make_tiles.py           ✅ Step 5
     eval_fmc.py             ✅ Building/Road IoU on FMC vs Google/OSM -> outputs/fmc_scores.csv
     predict_area.py         ✅ Phase 6.1 predict + clean an area
-    make_vectors.py         ✅ Phase 6.2 mask -> GeoJSON
+    make_vectors.py         ✅ Phase 6.2 + 7 mask -> GeoJSON, road types, spur filter, building use
     render_map.py           ✅ Phase 6.3 site map (A4 PNG + PDF + map GeoJSON)
 ```
 - [x] Each step from the notebooks moves into the matching file, tested one at a time. `scripts/test_fmc.py` with `r2_best.pt` gives **exactly** the Kaggle FMC numbers (plain + stretch, 0.0 points difference), peak GPU 0.57 GB. Training code (`train.py`, datasets) moved and tested too (see Phase 4 test run)
@@ -141,7 +141,7 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
 - [ ] IoU for the other classes (Forest, Grass, Vacant, Water): needs the hand-labeled tiles (Phase 1)
 - [x] Side-by-side: satellite | hits / extras / misses per class (`outputs/fmc_*_errors.png`) and satellite | raw | cleaned mask (`outputs/FMC/r3_clean_check.jpg`)
 - [x] ~~Compare against our old rule-based V4 masks~~ can't: the V4 code was lost with the old notebook
-- [x] Note the common mistakes: R2 calls shadows Water; R3 with contrast stretch calls bare ground Building; R3 finds only one carriageway of the dual main road (the other = Other); unpaved streets in empty plots come out as Other strips; attached house rows merge into one block
+- [x] Note the common mistakes: R2 calls shadows Water; R3 with contrast stretch calls bare ground Building; R3 finds only one carriageway of the dual main road (the other = Other); unpaved streets in empty plots come out as Other strips; attached house rows merge into one block; building outlines spill over shadows / yards (FMC median 321 m² vs Google 117 m²); leafy sectors: road lines get short spurs into tree gaps
 
 ## Phase 6: Plug into our existing pipeline
 - [x] Run the model on a full sector with **sliding window + overlap** (`predict_big`, 1024 window, 256 overlap) (avoids ugly seams at tile edges)
@@ -152,13 +152,14 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
 - [ ] Still open after the fixes: the dual main road's second carriageway is missing in the mask (model labels it Other; needs better road labels / Round 4), attached house rows stay one block (needs instance separation, below)
 - [x] ~~Open in QGIS~~ (QGIS not installed) **Alignment check in lat/lon** instead: `r3_site.geojson` vs Google buildings + OSM roads, all in metres from lat/lon, plus a shift search (`outputs/FMC/r3_alignment_check.jpg`). Building IoU with no shift **0.438** = the pixel-space 0.437, so our pixel -> lat/lon conversion is correct. **Correction (full-resolution look, prompted by the user):** Google's outlines fit the houses much better than ours: ours merge rows of 10-20 houses into one block, spill over shadows / yards (median 321 m² vs Google 117 m²), squaring makes odd shapes, and we miss 137 of 506 Google buildings. So the IoU gain from shifting (0.471 when ours move 2.25 m W + 3.5 m S) most likely comes from our blobs leaning to the shadow side, **not** from Google being off the image. Our road lines: 82% within 5 m of OSM, best shift (3 m E, 1 m S) points another way, so no consistent road offset; 5% of our road length is > 10 m from any OSM road (unmapped streets)
 - [x] **Step 6.3 site map render** (`scripts/render_map.py`, `src/render.py`, styles `MAP_*` in `config.py`): A4 landscape PNG (300 dpi) + PDF + map GeoJSON (`layer` / `type` / `use` / `name`) -> `outputs/{area}/r3_site_map.*`. Map: faint land cover, vacant plots (dashed edge), buildings filled by use, main roads double red line, service orange, streets navy, footpaths dashed grey, street names beside the roads (English / ref; Urdu-only skipped), dashed orange area-of-interest box (400 m), red star "My Site", scale bar. Side panel: title, place, north arrow, legends (Roads, Traced Buildings, Other), location + coordinates, credits (Esri imagery, © OpenStreetMap). Built from the written description: **colours are placeholders until we have the reference image**
+- [x] **Google buildings as the map's building layer** (`use_google_buildings` in `src/attributes.py`, switch `BUILDINGS_FROM_GOOGLE` in `config.py`): Google outlines + ours only where Google covers < 30% of them (newer houses). FMC 575 Google + 54 ours, F-7 1294 + 16. Size rule for Commercial now counts touching buildings together (Google splits plazas into shop units). Map credits Google (CC BY 4.0)
 - [ ] Bonus: try **building instance separation** (so attached houses become separate polygons), e.g. a 3rd "building edge" class
 
 ## Phase 7: Make it look like the reference map
 - [x] **Road types** (`src/attributes.py`, run by `scripts/make_vectors.py`, settings `OSM_ROAD_TYPE` / `ROAD_MATCH_*` / `ROAD_MAIN_*` in `config.py`): each road line is matched to the OSM road it runs along (sampled every 2 m, within max(10 m, width/2 + 4 m), direction within 30°, one OSM road covering >= 50% of the line). OSM `highway` -> type: motorway..tertiary (+links) = main, service = service, residential/unclassified/track = street, footway/path/pedestrian/steps = footpath. No match: >= 14 m wide **and** >= 50 m long and 3x longer than wide = main (without the length rule 11 side-street stubs measured at a junction became main), < 3 m = footpath, else street. Unmatched gap bridges take the less important type of the roads they join. OSM roads per area cached in `footprints/osm_roads_{area}.json` (now with `name:en` + `ref`; the training `osm_roads.json` is untouched). FMC: **97% of road length typed from OSM**: main 2.1 km (the two boulevards, OSM `tertiary`), street 12.7 km, footpath 0.4 km (park paths), service 0.04 km. New GeoJSON fields: `road_type`, `name`, `osm_highway`, `osm_id`, `type_from` (osm / width / neighbour). Check picture: main red, service orange, street yellow, footpath white
 - [x] Match our road lines to OSM roads when available, and take the `highway` type + `name` from there. Name = `name:en`, else `name`, else `ref` (Urdu-only names in FMC all have `name:en`). Only **14% of FMC road length is named**: OSM has names on just 20 of 158 ways
 - [ ] Open question for the reference map: the roads running alongside the boulevards are OSM `residential` -> street. If the reference calls them **service roads**, add a rule (street running parallel to a main road, close by, for most of its length -> service)
-- [x] **Building use** (`add_building_use` in `src/attributes.py`, settings `OSM_USE` / `USE_*` in `config.py`): OSM buildings, shops, amenities, offices, land use downloaded per area (`footprints/osm_places_{area}.json`; Google Open Buildings has no use tags). Uses: Religious, Educational, Institutional, Commercial, Under construction, Residential. Order: (1) OSM outlines covering >= 30% of our building, or OSM points within 4 m (Google/OSM sit ~4 m off the image); points alone need **1 per 1000 m²** of building (F-7: merged blocks of ~20 houses turned Commercial from one shop; 43 -> 26 Commercial); (2) the OSM land-use area the building centre is in; (3) **rule**: >= 600 m² and within 25 m of a main road = Commercial; (4) Residential. Most common non-Residential use wins. GeoJSON fields `use`, `use_from` (osm / osm_landuse / rule / default), `name`. Check picture colours buildings by use
+- [x] **Building use** (`add_building_use` in `src/attributes.py`, settings `OSM_USE` / `USE_*` in `config.py`): OSM buildings, shops, amenities, offices, land use downloaded per area (`footprints/osm_places_{area}.json`; Google Open Buildings has no use tags). Uses: Religious, Educational, Institutional, Commercial, Under construction, Residential. Order: (1) OSM outlines covering >= 30% of our building, or OSM points within 4 m (tolerance for imprecise outlines and point positions); points alone need **1 per 1000 m²** of building (F-7: merged blocks of ~20 houses turned Commercial from one shop; 43 -> 26 Commercial); (2) the OSM land-use area the building centre is in; (3) **rule**: >= 600 m² and within 25 m of a main road = Commercial; (4) Residential. Most common non-Residential use wins. GeoJSON fields `use`, `use_from` (osm / osm_landuse / rule / default), `name`. Check picture colours buildings by use
   - **F-7** (mature sector, 978 OSM places): Commercial 40 (Jinnah Super + markets), Educational 10, Religious 6, Institutional 1, Residential 96, almost all from OSM
   - **FMC** (new sector): OSM has only 3 places (1 shop 11 m from any building, 2 land-use blocks outside our buildings) -> Commercial 13 by rule (the plazas along both boulevards), Residential 200 by default. Mosques / schools in FMC can't be found without tags: check against the reference map
   - Note: merged house blocks (see instance separation) limit this: a use applies to the whole blob
@@ -167,12 +168,13 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
 - [x] Export as PNG + PDF (A4 landscape) + GeoJSON with `type` / `use` / `name` columns
 
 ## Phase 8: One-click function
-- [ ] `make_site_map(lat, lon, size_m=800)`: downloads imagery -> runs model -> vectors -> road/building types -> labels -> map + GeoJSON
+- [x] `make_site_map(lat, lon)` in `scripts/make_site_map.py --lat --lon [--name] [--size]`: image -> model -> vectors (Google + ours, OSM types / use) -> map, all in `outputs/{name}/site_*`. Any lat/lon; a new place streams its Google buildings once (`footprints/google_buildings_{name}.csv`). FMC: 20 s, same mask as the step-by-step scripts
 - [ ] Test on Faisal Margalla City (33.68956, 72.81538) and compare side by side with the reference map
 
 ## Phase 9: Test on new places
-- [ ] Faisal Margalla City
-- [ ] One more sector (e.g. G-11 or E-11) the model never saw
+- [ ] Faisal Margalla City (test area, never trained on; map made: `outputs/FMC/r3_site_map.png`, needs comparing with the reference)
+- [ ] One more sector the model never saw (e.g. G-10 / F-10; G-11 = val and E-11 = train, so they don't count)
+- [x] F-7 run end-to-end (a training area, used to test OSM attributes: 978 OSM places, road names on 50% of road length)
 - [ ] Write down where it works and where it fails
 
 ## Phase 10: Production-grade + desktop app (later)
@@ -192,6 +194,9 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
 - Done: Islamabad data: 7 areas of imagery, Google building + OSM road base masks
 - Done: Round 2 tested on FMC: better than Round 1 (roads, stable with contrast), still misses many houses
 - Done (local, DGX Spark): moved to a VS Code project; Islamabad data rebuilt locally (low-resource); GPU set up with a 5 GB cap; `r2_best.pt` reproduces Kaggle FMC results exactly; pseudo-labels for the 6 training areas (with green/grass rule)
+- Done: Round 3 (G-11 mIoU 0.620, FMC Building 0.447 / Road 0.379), predict + clean, masks -> GeoJSON with street / smoothing / square-building fixes
+- Done (2026-12-09): imagery license checked (Esri use not covered, **decision needed**); alignment check (conversion correct, Google outlines better than ours); road types + names from OSM; leafy-sector spur filter; building use from OSM + size rule; site map renderer (A4 PNG + PDF + map GeoJSON) for FMC and F-7; Google outlines as the map building layer (+ ours where Google has none)
+- Waiting on the user: imagery license decision (Phase 1), FMC reference map image (colours / layout, service-road question)
 - **Next up (in this order):**
   1. ~~Download `r2_best.pt` + the `islamabad_dataset` output from Kaggle~~ ✅ (dataset rebuilt locally)
   2. ~~Phase 4B: set up the VS Code project, move the notebook code into files, check with `scripts/test_fmc.py`~~ ✅
@@ -200,11 +205,12 @@ house_segmentation/                    (✅ = exists and tested, ⏳ = still to 
   5. ~~Round 3: fine-tune on Islamabad tiles + LoveDA~~ ✅ (G-11 mIoU 0.620)
   6. ~~Test on FMC again~~ ✅ R3 plain: Building 0.447 / Road 0.379 (R2: 0.422 / 0.272) ← beats Round 2
   7. ~~Phase 6.1-6.2: predict + clean, masks -> GeoJSON, fixes (streets, smoothing, square buildings)~~ ✅
-  8. ~~Imagery license check~~ ✅ (problem found, **decision needed**, see Phase 1) + ~~GeoJSON alignment check~~ ✅ (correct; Google buildings ~4 m off the imagery)
+  8. ~~Imagery license check~~ ✅ (problem found, **decision needed**, see Phase 1) + ~~GeoJSON alignment check~~ ✅ (lat/lon conversion correct; Google outlines fit houses better than ours)
   9. ~~Phase 7: road types (OSM match for `highway` + `name`, else from width)~~ ✅ (97% from OSM on FMC)
   10. ~~Phase 7: building use from OSM tags (default Residential)~~ ✅ (F-7 from OSM; FMC mostly rule + default, OSM nearly empty there)
+  10b. ~~Leafy-sector road spurs~~ ✅ (dropped with OSM's help; geometric pruning tried and rejected)
   11. ~~Phase 6.3 + 7 styling: `render_map.py` -> PNG + A4 PDF + GeoJSON with `type` / `use` / `name`~~ ✅ (colours placeholder until the reference image)
-  11b. Proposal: Google buildings as the map's building layer, our model only where Google has none (newer houses) ← **next, waiting for OK**
-  12. Phase 8: `make_site_map(lat, lon)`, test on FMC next to the reference
-  13. Phase 9: test on a sector never used in training or val (e.g. G-10 / F-10; G-11 = val, E-11 = train)
+  11b. ~~Google buildings as the map's building layer, our model only where Google has none (newer houses)~~ ✅ (FMC 575 Google + 54 ours, F-7 1294 + 16)
+  12. ~~Phase 8: `make_site_map(lat, lon)`~~ ✅ (FMC side-by-side with the reference still needs the reference image)
+  13. Phase 9 ← **next**: test on a sector never used in training or val (e.g. G-10 / F-10; G-11 = val, E-11 = train)
   14. Only if still weak: hand-labeled tiles, Round 4 (fixes above), **OpenEarthMap** (5000 images, 44 countries, 0.25-0.5 m, 9.1 GB on Zenodo)

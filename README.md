@@ -90,7 +90,8 @@ LoveDA (for training): download `Train.zip` and `Val.zip` from [Zenodo](https://
 - Done: Round 1 + 2 on LoveDA, Islamabad dataset, project moved from Kaggle, pseudo-labels, tiles, training code.
 - Round 3 (fine-tuned on Islamabad + LoveDA) on FMC: Building IoU 0.45, Road IoU 0.38 (Round 2: 0.42 / 0.27).
 - Masks -> GeoJSON works: square buildings, road centre lines with widths.
-- Next: site map render, then road types / building use / street names.
+- Site map: buildings from Google Open Buildings outlines + our model where Google has none (newer houses); road types, names, building use from OSM.
+- Next: one-click `make_site_map(lat, lon)`.
 - Later: masks -> map pipeline, `make_site_map(lat, lon)`, desktop app.
 
 See [TASKS.md](TASKS.md) for details.
