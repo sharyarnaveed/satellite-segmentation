@@ -38,6 +38,14 @@ ESRI_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/M
 USER_AGENT = "house-seg-learning-project"
 REQUEST_DELAY_S = 0.1     # pause between tile downloads (be polite), per connection
 ESRI_WORKERS = 4          # tiles downloaded at the same time (4 connections; 1 = one by one)
+# Missing imagery: where Esri has no tiles at a zoom (e.g. zoom 19 in Tharparkar) it sends grey
+# "Map data not yet available" tiles. We ask Esri's tilemap which zoom is fully covered, and also
+# spot those grey tiles by their colour (placeholder ~98% grey 204, real tiles at most 0.4%).
+ESRI_TILEMAP_URL = ("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/"
+                    "tilemap/{z}/{y}/{x}/{h}/{w}")
+MIN_ZOOM = 17             # lowest zoom we fall back to (~1 m/px); below that houses can't be seen
+NODATA_GREY = 204         # placeholder tile colour
+NODATA_TILE_SHARE = 0.8   # tile with more than this share of grey-204 pixels = "no data"
 
 # ---- Labels ------------------------------------------------------------
 GOOGLE_BUILDINGS_URL = ("https://storage.googleapis.com/open-buildings-data/v3/"

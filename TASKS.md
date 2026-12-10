@@ -215,6 +215,31 @@ Job progress the web app shows, in order:
 4. Frontend `web/` (React + Vite + Leaflet): pick location, area, progress, map, categories, print
 5. Error handling, area size limit, logs
 
+## Phase 11: Rural / desert houses and huts
+Goal: find small houses in deserts and rural land, houses in shadow, and huts. **Test location: 24.389797, 70.759353** (Tharparkar, Sindh), never trained on.
+
+r3 on the test location (2026-12-10): zoom 18 (0.54 m/px) -> 87% Vacant, **0% Building** (misses every hut, fence ring and small house). Zoom 19 doesn't exist there: Esri sends grey "Map data not yet available" tiles and r3 calls 84% of them Building. A hut is a round dark/grey disc 4–6 m across (8–12 px), in groups inside thorn-fence rings, often next to trees; trees and wells look almost the same.
+
+- [x] **1. Missing-imagery check** (2026-12-10, `src/imagery.py`, `src/sitemap.py`, `api/main.py`, `config.py`)
+  - `best_zoom()`: asks Esri's tilemap (`ESRI_TILEMAP_URL`, 32 x 32 tiles per request) for the highest zoom from `ZOOM` 18 down to `MIN_ZOOM` 17 that covers the whole site. Tilemap unreachable -> use 18 (the tile check below still catches gaps)
+  - Grey placeholder tiles spotted by colour (`is_nodata_tile`: >80% grey-204; placeholder 97.6%, real tiles at most 0.4% over all 1,292 cached tiles) or HTTP 404: never cached (old cached ones deleted on read); any missing tile -> `NoImageryError`
+  - `make_site_map`: zoom chosen first (no imagery -> error after ~0.6 s, before any download); zoom 17 -> warning "Lower detail ... small houses and huts may be missed"; result has `zoom` + `m_per_px`. API shows the `NoImageryError` message as is
+  - Tested: Thar zoom 19 coverage 0 -> 18, 18 -> 18 (image identical to before); FMC 19/18 -> 19/18; ocean (-30, 80) -> "No satellite imagery for this place"; direct zoom-19 Thar download -> error, 0 tiles cached; full FMC map unchanged (575 Google + 56 ours, 10 s); FMC forced to zoom 17 -> map made + warning
+  - Removed the 100 grey zoom-19 tiles cached by the first Thar probe
+  - Found: the web app already ran at Thar on Dec 9 (`outputs/web/24.38980_70.75935_550m`: 17 Google buildings; `24.40104_70.77503_1000m`: 114 Google + 3 ours), so Google data for that area is cached -> useful for step 2
+- [ ] **2. Desert / rural data from Thar + Africa** (LoveDA has none: all Chinese cities)
+  - [ ] Open Cities AI Challenge (hand-made African building labels, drone images shrunk to 0.54 m/px). Confirm license (CC BY 4.0 vs ODbL)
+  - [ ] 3–4 Sahel / East Africa hut-village boxes with Esri + Google Open Buildings (existing pipeline)
+  - [ ] Thar boxes (Mithi, Islamkot, Chachro, Nagarparkar side): train + 1 val box; test location kept out
+  - [ ] Count how many huts Google has; try a confidence cut below 0.70 if needed; OSM tracks; stricter pseudo-label rules (tree/hut doubt -> ignore)
+  - [ ] Only if non-commercial: RAMP (CC BY-NC 4.0, rural buildings) + OpenEarthMap (CC BY-NC-SA, bareland / rangeland)
+- [ ] **3. Hand-label ~20 tiles** at the test location (huts, houses, trees, wells): the honest score
+- [ ] **4. Small and shaded objects:** train + predict at 2x scale, shadow / darkening augmentation, more loss weight on small buildings, lower building cleanup minimum (now 15 m², hut 12–28 m²)
+- [ ] **5. Round 4:** Islamabad + Thar + Africa + LoveDA rural (5 GB cap). Score on Thar test tiles; FMC / G-11 must not get worse
+- [ ] **6. Map:** round building < ~40 m² -> "Hut" (by shape, still the Building class), drawn as a circle, hut + compound counts in categories
+- **Decisions needed:** huts by shape (proposed) or own model class; commercial (open licenses only) or non-commercial (+ RAMP, OpenEarthMap)
+- Sources: see README, "Next: rural / desert houses and huts"
+
 ---
 
 ### Current status
@@ -242,4 +267,5 @@ Job progress the web app shows, in order:
   11b. ~~Google buildings as the map's building layer, our model only where Google has none (newer houses)~~ ✅ (FMC 575 Google + 54 ours, F-7 1294 + 16)
   12. ~~Phase 8: `make_site_map(lat, lon)`~~ ✅ (FMC side-by-side with the reference still needs the reference image)
   13. Phase 9 ← **next**: test on a sector never used in training or val (e.g. G-10 / F-10; G-11 = val, E-11 = train)
+  13b. Phase 11 (rural / desert / huts): step 1 (missing-imagery check) ✅; next = step 2 (Thar + Africa data), waiting on the two decisions
   14. Only if still weak: hand-labeled tiles, Round 4 (fixes above), **OpenEarthMap** (5000 images, 44 countries, 0.25-0.5 m, 9.1 GB on Zenodo)

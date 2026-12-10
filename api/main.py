@@ -38,6 +38,7 @@ from fastapi.responses import FileResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
+from src.imagery import NoImageryError  # noqa: E402
 from src.model import load_model  # noqa: E402
 from src.predict import predict_big  # noqa: E402
 from src.resources import get_device_or_cpu  # noqa: E402
@@ -109,6 +110,8 @@ def _run(job):
 
 def _friendly(e):
     msg = str(e)
+    if isinstance(e, NoImageryError):
+        return msg
     if "tile" in msg and "failed" in msg:
         return "Could not download the satellite image (no internet, or no imagery here). Try again later."
     if "out of memory" in msg.lower():

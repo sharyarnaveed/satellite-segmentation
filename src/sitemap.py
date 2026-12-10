@@ -19,7 +19,7 @@ from src import google_cache
 from src.attributes import (add_building_use, add_road_types, drop_unmapped_spurs,
                             load_google_buildings, load_osm_places, load_osm_roads, use_google_buildings)
 from src.classes import CLASS_COLORS, CLASS_NAMES
-from src.imagery import get_esri_image, image_bounds, latlon_to_pixel, meters_per_pixel
+from src.imagery import best_zoom, get_esri_image, image_bounds, meters_per_pixel, pixel_box
 from src.model import load_model
 from src.postprocess import clean_mask
 from src.predict import predict_big
@@ -35,11 +35,8 @@ STAGES = {"google": "New site: getting Google building data for accuracy (first 
 
 def site_frame(lat, lon, size_m, zoom=config.ZOOM):
     """(info, W, H) of the image get_esri_image will return, without downloading anything."""
-    mpp = meters_per_pixel(lat, zoom)
-    half = size_m / 2 / mpp
-    cx, cy = latlon_to_pixel(lat, lon, zoom)
-    x0, y0, x1, y1 = int(cx - half), int(cy - half), int(cx + half), int(cy + half)
-    info = {"zoom": zoom, "x0": x0, "y0": y0, "m_per_px": mpp, "center": [lat, lon]}
+    x0, y0, x1, y1 = pixel_box(lat, lon, size_m, zoom)
+    info = {"zoom": zoom, "x0": x0, "y0": y0, "m_per_px": meters_per_pixel(lat, zoom), "center": [lat, lon]}
     return info, x1 - x0, y1 - y0
 
 
@@ -119,6 +116,14 @@ def make_site_map(lat, lon, name=None, size_m=config.AREA_SIZE_M, place=None, ou
     t0 = time.time()
     warnings, timings = [], {}
 
+    # Best zoom Esri fully covers here (zoom 18 in Islamabad). No imagery at all -> NoImageryError now,
+    # before any download starts.
+    zoom = best_zoom(lat, lon, size_m)
+    if zoom < config.ZOOM:
+        warnings.append(f"Lower detail: satellite imagery here only goes to zoom {zoom} "
+                        f"({meters_per_pixel(lat, zoom):.1f} m/px instead of "
+                        f"{meters_per_pixel(lat, config.ZOOM):.1f}), small houses and huts may be missed")
+
     google = None
     if config.BUILDINGS_FROM_GOOGLE:
         bounds = google_bounds(lat, lon, size_m)
@@ -132,7 +137,7 @@ def make_site_map(lat, lon, name=None, size_m=config.AREA_SIZE_M, place=None, ou
             google.start()
 
     # OSM roads + places only need the site box: fetch them meanwhile too
-    frame_info, fW, fH = site_frame(lat, lon, size_m)
+    frame_info, fW, fH = site_frame(lat, lon, size_m, zoom)
     # (one query at a time: Overpass refuses a second parallel one)
     osm_bg = _Background(lambda: load_osm_roads(name, frame_info, fW, fH))
     places_bg = _Background(lambda: (osm_bg.join(), load_osm_places(name, frame_info, fW, fH))[1])
@@ -141,7 +146,7 @@ def make_site_map(lat, lon, name=None, size_m=config.AREA_SIZE_M, place=None, ou
 
     t = time.time()
     progress("image")
-    img, info = get_esri_image(lat, lon, size_m=size_m, zoom=config.ZOOM,
+    img, info = get_esri_image(lat, lon, size_m=size_m, zoom=zoom,
                                progress=lambda done, total: progress("image", done / total, f"{done}/{total}"))
     H, W = img.shape[:2]
     if img.max() == 0:
@@ -199,6 +204,7 @@ def make_site_map(lat, lon, name=None, size_m=config.AREA_SIZE_M, place=None, ou
 
     s, w, n, e = image_bounds(info, W, H)
     result = {"name": name, "place": place, "lat": lat, "lon": lon, "size_m": size_m,
+              "zoom": zoom, "m_per_px": round(mpp, 3),
               "bounds": [[s, w], [n, e]], "summary": _summary(mask, feats, mpp), "warnings": warnings,
               "seconds": round(time.time() - t0, 1), "timings": {k: round(v, 1) for k, v in timings.items()},
               "files": [Path(p).name for p in paths]

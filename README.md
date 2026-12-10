@@ -31,6 +31,7 @@ lat, lon, size  ->  satellite image  ->  U-Net  ->  pixel mask  ->  polygons + r
 - [Data sources and licensing](#data-sources-and-licensing)
 - [Known limitations](#known-limitations)
 - [Roadmap](#roadmap)
+  - [Next: rural / desert houses and huts](#next-rural--desert-houses-and-huts)
 
 ---
 
@@ -94,7 +95,7 @@ If a site was already made with the same coordinates and size, the saved result 
 |---|---|---|---|
 | 0 | **Google buildings** (new sites only) | Streams Google's 1.3 GB regional file **once** and keeps every building in a 50 km box around the site, split into ~5 km grid files. Later sites in that region read only the grid files they touch, in under a second. Runs in the background. | [src/google_cache.py](src/google_cache.py) |
 | 0 | **OSM data** (background) | Fetches OSM roads (with `highway`, `name`, `name:en`, `ref`) and OSM places (shops, mosques, schools, land use) for the site from Overpass. The results are cached per site. | [src/attributes.py](src/attributes.py), [src/labels.py](src/labels.py) |
-| 1 | **Satellite image** | Downloads Esri World Imagery tiles at zoom 18 (~0.5 m/px), 4 connections at a time, and caches them in `data/cache/esri/`. Stitches them into one image. | [src/imagery.py](src/imagery.py) |
+| 1 | **Satellite image** | Asks Esri's tilemap for the highest zoom (18, down to 17) that fully covers the site, warns if it's below 18, and stops with "No satellite imagery for this place" if none does. Downloads the tiles 4 connections at a time, caches them in `data/cache/esri/` (grey "Map data not yet available" tiles are recognised and never cached), and stitches them into one image. | [src/imagery.py](src/imagery.py) |
 | 2 | **Model** | Runs the U-Net (`models/r3_best.pt`) on the image. A 1 km site fits in one 2048 px window; larger sites use overlapping windows to avoid seams. The output is per-pixel class probabilities, then a class mask. | [src/predict.py](src/predict.py), [src/model.py](src/model.py) |
 | 3 | **Clean mask** | Removes small specks (Building < 15 m², Road < 30 m², …) and refills them from neighbours. Fills holes inside buildings. Turns long thin "Other" strips between vacant plots into unpaved streets. | [src/postprocess.py](src/postprocess.py) |
 | 4 | **Vectorize** | Area classes become simplified polygons. Building blobs are split at narrow necks and squared to right angles. Roads are skeletonized into centre lines: spurs are cut, gaps are bridged, lines are smoothed and each line gets a measured width. Pixels are converted to lat/lon. | [src/vectorize.py](src/vectorize.py) |
@@ -300,7 +301,7 @@ Every setting lives in [config.py](config.py), grouped by section:
 
 | Section | Examples |
 |---|---|
-| Areas and imagery | `AREAS`, `ZOOM`, `ESRI_WORKERS` |
+| Areas and imagery | `AREAS`, `ZOOM`, `ESRI_WORKERS`, `MIN_ZOOM`, `NODATA_TILE_SHARE` |
 | Google buildings | `GOOGLE_MIN_CONF`, `GOOGLE_REGION_KM`, `GOOGLE_GRID_DEG`, `BUILDINGS_FROM_GOOGLE` |
 | Prediction and cleaning | `MAP_MODEL`, `MAP_PREDICT_TILE`, `CLEAN_MIN_BLOB_M2`, `STRIP_*` |
 | Vectors | `VEC_SIMPLIFY_M`, `ROAD_*`, `BUILDING_*` |
@@ -332,6 +333,9 @@ Peak GPU use is about 2.1 GB during training and less during prediction.
 | Google Open Buildings v3 | Building outlines, training labels | CC BY 4.0 |
 | OpenStreetMap | Roads, names, building use | ODbL, "© OpenStreetMap contributors" |
 | LoveDA | Pre-training | See the dataset's terms on Zenodo |
+| Open Cities AI Challenge *(planned, Phase 11)* | African building labels (drone images) | CC BY 4.0 or ODbL (to confirm) |
+| RAMP *(planned, non-commercial only)* | Rural building labels | CC BY-NC 4.0 |
+| OpenEarthMap *(planned, non-commercial only)* | Land cover incl. bareland / rangeland | Mostly CC BY-NC-SA 4.0, varies by region |
 
 > **Imagery license note.** The current direct tile download of Esri World Imagery is **not covered** for offline export or ML extraction under Esri's terms. Non-commercial use needs an ArcGIS organizational account and the "World Imagery (for Export)" layer. Commercial use needs licensed imagery (for example Maxar, Airbus Pléiades or Planet SkySat) or your own drone imagery. A decision is pending; see `TASKS.md`, Phase 1.
 
@@ -346,6 +350,8 @@ Peak GPU use is about 2.1 GB during training and less during prediction.
 - Map **colours are placeholders** until they are matched to the reference map.
 - Accuracy is measured only for Building and Road. Other classes need hand-labelled test tiles.
 - The model is tuned for **Islamabad**. Other cities may need fine-tuning.
+- **Rural / desert areas don't work yet.** In Tharparkar (24.389797, 70.759353) the model finds no buildings: huts, hut compounds and small cement houses all come out as Vacant. See the plan below.
+- Where Esri only has **zoom 17** imagery (~1 m/px), the map is made with a "lower detail" warning; the model was trained at ~0.5 m/px, so small houses and huts may be missed.
 
 ---
 
@@ -356,5 +362,47 @@ Peak GPU use is about 2.1 GB during training and less during prediction.
 - [ ] Round 4: better road labels, instance separation for attached houses, more data (OpenEarthMap)
 - [ ] Resolve the imagery license (see above)
 - [ ] ONNX export, if profiling shows the model step is a bottleneck
+
+### Next: rural / desert houses and huts
+
+**Goal:** find small houses in deserts and rural land, houses in shadow (under trees or next to taller buildings), and **huts**, for example the round thatch huts of Tharparkar.
+
+**Test location:** 24.389797, 70.759353 (Tharparkar, Sindh).
+
+**What the current model (r3) does there:**
+- At zoom 18 (0.54 m/px) it marks 87% of the area Vacant and **0% Building**. It misses every hut, fence ring and small house.
+- Zoom 19 is **not available** there. Esri sends grey placeholder tiles, and the model calls 84% of them Building. So 0.54 m/px is the best detail we can get.
+- A hut is a round dark (thatch) or grey disc about **4–6 m across, only 8–12 px**. Huts sit in groups inside round thorn-fence rings, often under or next to trees. **Trees and wells look almost the same** (dark round blobs). Small cement houses are bright squares, some in tree shade.
+
+**Plan (Phase 11), one step at a time:**
+- [x] **1. Missing-imagery check** (done 2026-12-10): Esri's tilemap picks the highest zoom (18, down to `MIN_ZOOM` 17) that covers the whole site; grey placeholder tiles are recognised by colour (~98% grey vs at most 0.4% in 1,292 real tiles) and never cached; no coverage -> "No satellite imagery for this place" (web app shows it), zoom 17 -> "lower detail" warning. Result now includes `zoom` and `m_per_px`.
+- [ ] **2. Desert / rural data from Thar + Africa.** LoveDA has no desert or African data: it is all Chinese cities, and its "rural" part is green farm villages. Many African rural areas look like Thar (round thatch huts in fenced compounds, sand, scattered trees), and some have cleaner labels, so we add them:
+  - **Open Cities AI Challenge:** hand-made building labels on drone images of about 10–12 African cities and regions. These are the cleanest open-license building labels. The images are shrunk to 0.54 m/px so huts look the size they do in Esri.
+  - **3–4 Sahel / East Africa hut-village boxes** (e.g. northern Nigeria, Niger, Sudan, Chad, Kenya, Ethiopia) with Esri + Google Open Buildings. This uses our existing pipeline, no new code.
+  - **Thar boxes** around Tharparkar villages (Mithi, Islamkot, Chachro, Nagarparkar side), fewer than first planned because Africa adds volume. The test location above stays the **test** area; one Thar box is held out for **val**.
+  - **RAMP + OpenEarthMap only if the project is non-commercial** (their licenses are NC). RAMP has rural building labels; OpenEarthMap has bareland / rangeland classes.
+  - For Google labels: first check how many huts Google has (the confidence cut may need to go below 0.70), add OSM tracks, and use pseudo-labels with stricter rules, because trees and huts get confused.
+  - Drone images and other satellites look different from Esri (colour, sharpness). Shrinking them plus our colour augmentation covers most of this. The Thar test score shows whether the African data helps.
+- [ ] **3. Hand-label about 20 tiles** at the test location (huts, houses, trees, wells). Google will miss some huts, so this is the only honest score for small and shaded buildings.
+- [ ] **4. Small and shaded objects:**
+  - Train and predict on the image enlarged 2× (a hut becomes about 20 px).
+  - Add a shadow / darkening augmentation.
+  - Give small buildings more weight in the loss.
+  - Lower the building cleanup minimum (now 15 m²; a hut is 12–28 m²).
+- [ ] **5. Round 4 training:** Islamabad + Thar + LoveDA rural, within the 5 GB GPU cap. Score on the hand-labelled Thar tiles and check that FMC / G-11 don't get worse.
+- [ ] **6. Map changes:**
+  - Huts stay in the **Building** class. After the model runs, a round building under about 40 m² becomes a **"Hut"** (by shape). This needs less training data than a separate model class.
+  - Huts are drawn as circles, not squared.
+  - Add hut and compound counts to the categories.
+
+Open questions:
+- Keep huts as Building and split them out by shape (proposed), or make Hut its own model class?
+- Commercial or non-commercial? Commercial means open-license labels only (Open Cities, Google, OSM). Non-commercial also allows RAMP and OpenEarthMap. This goes with the imagery license decision (see Data sources and licensing).
+
+**Sources for this plan:**
+- Open Cities AI Challenge: [Source Cooperative](https://source.coop/open-cities/ai-challenge), [README](https://data.source.coop/open-cities/ai-challenge/README.md), [Azavea overview of open building datasets](https://azavea.com/?p=14630). License is CC BY 4.0 or ODbL (sources disagree; check the dataset page before use)
+- RAMP (DevGlobal + WHO, CC BY-NC 4.0): [Source Cooperative](https://source.coop/ramp/ramp), [Sentinel Hub review of open African building datasets](https://medium.com/sentinel-hub/challenges-of-large-open-source-datasets-for-building-detection-in-africa-4d1376f85894)
+- Google Open Buildings (CC BY 4.0): [dataset site](https://sites.research.google/open-buildings/), [Mapping Africa's buildings (Google Research)](https://research.google/blog/mapping-africas-buildings-with-satellite-imagery/)
+- OpenEarthMap (mostly CC BY-NC-SA 4.0, varies by region): [paper](https://arxiv.org/abs/2210.10732), [Zenodo](https://zenodo.org/record/7223446)
 
 See [TASKS.md](TASKS.md) for the full checklist and experiment log.
